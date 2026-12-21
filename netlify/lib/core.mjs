@@ -16,10 +16,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export function tpeNow() { return new Date(Date.now() + 8 * 3600e3); }
 const iso = (d) => d.toISOString().slice(0, 10);
 
-async function getJSON(url) {
-  const r = await fetch(url, { headers: HEAD, signal: AbortSignal.timeout(20000) });
-  if (!r.ok) throw new Error(`${r.status} ${url}`);
-  return r.json();
+let DEADLINE = Infinity; // 每一步的截止時間,避免排程函式超過 30 秒
+async function getJSON(url, ms = 12000) {
+  const t0 = Date.now();
+  ms = Math.max(1000, Math.min(ms, DEADLINE - t0));
+  try {
+    const r = await fetch(url, { headers: HEAD, signal: AbortSignal.timeout(ms) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    console.log(`ok ${Date.now() - t0}ms ${url.split("?")[0]}`);
+    return j;
+  } catch (e) {
+    console.log(`fail ${Date.now() - t0}ms ${url.split("?")[0]} ${e.message || e}`);
+    throw e;
+  }
 }
 
 /* ---------- 類股(產業指數)---------- */
@@ -98,13 +108,13 @@ async function fetchTwse(ymd) {
   const d = ymd.replace(/-/g, "");
   const quotes = await getJSON(`https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date=${d}&type=ALLBUT0999&response=json`);
   if (quotes.stat && quotes.stat !== "OK") return null;
-  await sleep(1500);
+  await sleep(800);
   const t86 = await getJSON(`https://www.twse.com.tw/rwd/zh/fund/T86?date=${d}&selectType=ALLBUT0999&response=json`);
   const stocks = parseTwse(quotes, t86);
   if (!stocks) return null;
   let sect = {};
   try {
-    await sleep(1500);
+    await sleep(800);
     sect = parseTwseSect(quotes, await getJSON(`https://www.twse.com.tw/rwd/zh/afterTrading/BFIAMU?date=${d}&response=json`));
   } catch (e) { console.log("twse sect", e.message); }
   return { stocks, sect };
@@ -137,16 +147,16 @@ export function parseTpex(quotes, insti) {
 }
 async function fetchTpex(ymd) {
   const d = ymd.replace(/-/g, "/");
-  const quotes = await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=${d}&response=json`);
-  await sleep(1500);
-  const insti = await getJSON(`https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&date=${d}&response=json`);
+  const quotes = await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=${d}&response=json`, 8000);
+  await sleep(800);
+  const insti = await getJSON(`https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&date=${d}&response=json`, 8000);
   const stocks = parseTpex(quotes, insti);
   let sect = {};
   try {
-    await sleep(1500);
-    const inx = await getJSON(`https://www.tpex.org.tw/www/zh-tw/indexInfo/sectinx?date=${d}&response=json`);
-    await sleep(1500);
-    sect = parseTpexSect(inx, await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/sectRatio?date=${d}&response=json`));
+    await sleep(800);
+    const inx = await getJSON(`https://www.tpex.org.tw/www/zh-tw/indexInfo/sectinx?date=${d}&response=json`, 6000);
+    await sleep(800);
+    sect = parseTpexSect(inx, await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/sectRatio?date=${d}&response=json`, 6000));
   } catch (e) { console.log("tpex sect", e.message); }
   return stocks && { stocks, sect };
 }
@@ -187,6 +197,7 @@ function wantedDates() {
 }
 
 export async function step(log = console.log) {
+  DEADLINE = Date.now() + 22000;
   const s = store();
   const meta = await s.get("meta", { type: "json" });
   if (!meta || Date.now() - meta.updated > 7 * 864e5) {
