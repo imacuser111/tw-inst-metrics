@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>台股法人指標</title>
-<meta name="claude:search" content="台股法人指標網頁:用證交所、櫃買每日公開資料算出各產業漲跌幅、氣氛值、走勢小圖與法人淨買賣比,另有個股查詢與全市場排行榜。深色看盤風格,紅漲綠跌。氣氛值是自訂指標,權重可調。">
+<meta name="claude:search" content="台股法人指標網頁:用證交所、櫃買每日公開資料算出各產業漲跌幅、氣氛值、走勢小圖與法人淨買賣比,另有類股漲跌(成交金額與成交比重)、個股查詢與全市場排行榜。深色看盤風格,紅漲綠跌。氣氛值是自訂指標,權重可調。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -17,7 +17,7 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 .top{display:flex;align-items:center;gap:12px;padding:12px 0 4px;flex-wrap:wrap}
 h1{font-size:20px;margin:0;font-weight:700}
 .tag{font-size:13px;color:var(--gold);border:1px solid #5a4318;border-radius:999px;padding:2px 10px}
-nav{display:flex;gap:4px}
+nav{display:flex;gap:4px;overflow-x:auto}
 nav a{color:var(--mut);text-decoration:none;padding:10px 12px;font-size:17px;border-bottom:3px solid transparent;min-height:44px}
 nav a.on{color:#ffe36e;border-color:#ffe36e}
 .mood{display:flex;justify-content:center;align-items:center;gap:14px;padding:14px 0;flex-wrap:wrap;font-size:18px}
@@ -29,6 +29,9 @@ nav a.on{color:#ffe36e;border-color:#ffe36e}
 .seg button{background:transparent;border:0;border-radius:10px;padding:10px;min-height:44px;color:var(--mut);font-size:17px;cursor:pointer}
 .seg button.on{background:linear-gradient(#8ad7f7,#5ab9e4);color:#0d2230;font-weight:700}
 .grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,.9fr) minmax(0,.8fr) minmax(64px,1.1fr) minmax(0,.9fr);align-items:center}
+.sgrid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,.9fr) minmax(0,1fr) minmax(0,1.1fr);align-items:center}
+#secRows>div{min-height:64px;cursor:default}
+.sh2{font-size:15px;line-height:1.35}.sh2 small{display:block;font-size:14px;color:var(--ink)}
 .thead{background:#1c1e22;color:var(--mut);font-size:14px;position:sticky;top:var(--hh,108px);z-index:4}
 .thead button{background:none;border:0;padding:12px 6px;min-height:44px;cursor:pointer;color:inherit;text-align:center;font-size:14px}
 .thead button.on{color:var(--acc)}
@@ -90,7 +93,7 @@ textarea{width:100%;min-height:120px;background:#1c1e22;color:var(--ink);border:
 .scroll{overflow-x:auto}
 .face{width:28px;height:28px;flex:none}
 @media(max-width:600px){
- nav a{padding:10px 8px;font-size:16px}
+ nav a{padding:10px 6px;font-size:15px}
  .c.n{font-size:14px}.big{font-size:15px}.c.f{font-size:13px}
  .kpi b{font-size:22px}.sh h2{font-size:26px}
  .thead button{font-size:12px;padding:10px 2px}
@@ -106,6 +109,7 @@ textarea{width:100%;min-height:120px;background:#1c1e22;color:var(--ink);border:
   <nav>
    <a href="#industry" id="nav-industry">產業總覽</a>
    <a href="#stock" id="nav-stock">個股查詢</a>
+   <a href="#sector" id="nav-sector">類股漲跌</a>
    <a href="#rank" id="nav-rank">排行榜</a>
   </nav>
  </div>
@@ -139,6 +143,21 @@ textarea{width:100%;min-height:120px;background:#1c1e22;color:var(--ink);border:
    <button class="btn" type="submit">查詢</button>
   </form>
   <div id="sOut"></div>
+ </section>
+
+ <section class="view" id="v-sector">
+  <div class="seg" id="secSeg" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+   <button data-m="上市" class="on">上市</button>
+   <button data-m="上櫃">上櫃</button>
+  </div>
+  <div class="sgrid thead" id="secHead">
+   <button data-k="name">產業</button>
+   <button data-k="pct" class="on">漲跌幅 ▼</button>
+   <button data-k="amt">成交金額(億)</button>
+   <button data-k="share">今日/昨日比重</button>
+  </div>
+  <div class="rows" id="secRows"></div>
+  <p class="note" id="secNote">成交比重是該類股成交金額占全部類股成交金額的比例。今日比重比昨日高標紅色,比昨日低標綠色。</p>
  </section>
 
  <section class="view" id="v-rank">
@@ -267,7 +286,7 @@ function load(data){
  $('sList').innerHTML=data.stocks.map(s=>`<option value="${esc(s.c)} ${esc(s.n)}">`).join('');
  renderAll();
 }
-function renderAll(){renderMood();renderInd();renderRank();if(curStock)showStock(curStock)}
+function renderAll(){renderMood();renderInd();renderRank();SECT=buildSect(DATA);renderSect();if(curStock)showStock(curStock)}
 
 /* ---------- 市場氛圍 ---------- */
 function face(happy,col){const m=happy?'M10 17q4 4 8 0':'M10 19q4-4 8 0';return`<svg class="face" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12" fill="none" stroke="${col}" stroke-width="2"/><circle cx="10" cy="11" r="1.6" fill="${col}"/><circle cx="18" cy="11" r="1.6" fill="${col}"/><path d="${m}" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round"/></svg>`}
@@ -355,6 +374,42 @@ function drawChart(raw){
  ro?.disconnect();ro=new ResizeObserver(draw);ro.observe(svg);draw();
 }
 
+/* ---------- 類股漲跌 ---------- */
+let SECT={上市:[],上櫃:[]},secM='上市',secK='pct',secD=-1,secDate='';
+function buildSect(data){
+ const out={上市:[],上櫃:[]};
+ const T=data.sect?.at(-1),P=data.sect?.length>1?data.sect.at(-2):null;
+ let real=false;
+ for(const m of['上市','上櫃']){
+  const t=T?.[m]||{},p=P?.[m]||{},ks=Object.keys(t);
+  if(!ks.length)continue;real=true;
+  const tot=sum(ks.map(k=>t[k][1])),ptot=sum(Object.values(p).map(v=>v[1]));
+  out[m]=ks.map(k=>({name:k,pct:t[k][0]??NaN,amt:t[k][1]/1e8,share:tot?t[k][1]/tot*100:NaN,prev:p[k]&&ptot?p[k][1]/ptot*100:NaN}));
+ }
+ secDate=real?T.date:'';
+ if(real)return out;
+ // 沒有官方類股資料時,用個股資料自己加總
+ for(const m of['上市','上櫃']){
+  const by={};for(const s of data.stocks)if(s.m===m&&s.d.length>=2)(by[s.g]??=[]).push(s);
+  const amt=(k)=>Object.fromEntries(Object.entries(by).map(([g,ms])=>[g,sum(ms.map(s=>{const x=s.d.at(k);return x.close*x.vol*1000}))]));
+  const a=amt(-1),b=amt(-2),ta=sum(Object.values(a)),tb=sum(Object.values(b));
+  out[m]=Object.entries(by).map(([g,ms])=>({name:g,pct:groupStats(g,ms).chg,amt:a[g]/1e8,share:a[g]/ta*100,prev:b[g]/tb*100}));
+ }
+ return out;
+}
+function renderSect(){
+ const rows=[...(SECT[secM]||[])].sort((a,b)=>(secK==='name'?a.name.localeCompare(b.name,'zh-Hant'):(a[secK]??-1e9)-(b[secK]??-1e9))*secD);
+ $('secRows').innerHTML=rows.map(r=>`<div class="sgrid">
+  <div class="c n">${esc(r.name)}</div>
+  <div class="c big ${cls(r.pct)}">${Number.isFinite(r.pct)?sg(r.pct)+'%':'—'}</div>
+  <div class="c big">${fx(r.amt)}</div>
+  <div class="c sh2"><span class="${Number.isFinite(r.prev)?cls(r.share-r.prev):''}">今 ${fx(r.share)}%</span><small>昨 ${Number.isFinite(r.prev)?fx(r.prev)+'%':'—'}</small></div></div>`).join('')||'<p class="note">這個市場還沒有類股資料。</p>';
+ for(const b of $('secHead').children){const on=b.dataset.k===secK;b.classList.toggle('on',on);b.textContent=b.textContent.replace(/ [▲▼]$/,'')+(on?(secD<0?' ▼':' ▲'):'')}
+ $('secNote').textContent=(secDate?`資料日 ${secDate},`:'目前由個股資料加總,')+'成交比重是該類股成交金額占全部類股成交金額的比例。今日比重比昨日高標紅色,比昨日低標綠色。';
+}
+$('secHead').addEventListener('click',e=>{const k=e.target.closest('button')?.dataset.k;if(!k)return;if(k===secK)secD*=-1;else{secK=k;secD=k==='name'?1:-1}renderSect()});
+$('secSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;secM=b.dataset.m;for(const x of $('secSeg').children)x.classList.toggle('on',x===b);renderSect()});
+
 /* ---------- 排行榜 ---------- */
 let rkRows=[];
 function renderRank(){
@@ -380,7 +435,7 @@ $('pasteGo').addEventListener('click',()=>{
 $('pasteReset').addEventListener('click',()=>{$('pasteMsg').textContent='重新載入真實資料…';boot()});
 
 /* ---------- 路由 ---------- */
-function route(){const v=['industry','stock','rank'].includes(location.hash.slice(1))?location.hash.slice(1):'industry';for(const x of['industry','stock','rank']){$('v-'+x).classList.toggle('on',x===v);$('nav-'+x).classList.toggle('on',x===v)}
+function route(){const v=['industry','stock','sector','rank'].includes(location.hash.slice(1))?location.hash.slice(1):'industry';for(const x of['industry','stock','sector','rank']){$('v-'+x).classList.toggle('on',x===v);$('nav-'+x).classList.toggle('on',x===v)}
  if(v==='stock'&&!curStock&&ST){const top=[...ST].sort((a,b)=>b.mood-a.mood)[0];if(top){curStock=top.code;showStock(top.code)}}}
 addEventListener('hashchange',route);
 const hh=()=>document.documentElement.style.setProperty('--hh',document.querySelector('header').offsetHeight+'px');
@@ -397,8 +452,8 @@ async function boot(){
   const last={};for(const s of stocks){const t=s.d.at(-1).t;if(!last[s.m]||t>last[s.m])last[s.m]=t}
   stocks=stocks.filter(s=>s.d.at(-1).t===last[s.m]&&s.d.at(-1).vol>0);
   if(!stocks.length)throw Error('資料是空的');
-  load({date:j.date,status:j.status,stocks});
- }catch(e){const d=demo();d.why=(e.message||'讀不到真實資料')+' 下面先顯示範例資料。';load(d)}
+  load({date:j.date,status:j.status,sect:j.sect,stocks});
+ }catch(e){const d=demo();d.why=(e instanceof TypeError||!e.message?'讀不到真實資料。':e.message)+'下面先顯示範例資料。';load(d)}
  route();
 }
 route();hh();boot();

@@ -22,6 +22,47 @@ async function getJSON(url) {
   return r.json();
 }
 
+/* ---------- 類股(產業指數)---------- */
+export const sectKey = (n) => String(n).replace(/\s+/g, "").replace(/^櫃買/, "").replace(/(類)?指數$/, "").replace(/類$/, "").replace(/(工業|業)$/, "");
+const SKIP = new Set(["電子", "化學生技醫療", "櫃買", "櫃買指數"]);
+// MI_INDEX 的「價格指數(臺灣證券交易所)」+ BFIAMU 各類指數成交金額 → { 名稱: [漲跌%, 成交金額(元)] }
+export function parseTwseSect(quotes, bfiamu) {
+  const out = {};
+  const it = (quotes.tables || []).find((t) => /價格指數\(臺灣證券交易所\)/.test(t.title || "") && (t.fields || []).includes("漲跌百分比(%)"));
+  const pct = {};
+  if (it) {
+    const f = it.fields, ni = f.indexOf("指數"), si = f.indexOf("漲跌(+/-)"), pi = f.indexOf("漲跌百分比(%)");
+    for (const r of it.data || []) {
+      let p = num(r[pi]);
+      if (p > 0 && /-/.test(String(r[si]).replace(/<[^>]*>/g, ""))) p = -p;
+      pct[sectKey(r[ni])] = p;
+    }
+  }
+  if (bfiamu?.stat === "OK") {
+    const f = bfiamu.fields || [], ni = f.indexOf("分類指數名稱"), vi = f.indexOf("成交金額");
+    for (const r of bfiamu.data || []) {
+      const k = sectKey(r[ni]);
+      if (!k || SKIP.has(k)) continue;
+      out[k] = [pct[k] ?? null, num(r[vi])];
+    }
+  }
+  return out;
+}
+// 櫃買 sectinx(類股指數)+ sectRatio(類股成交比重)
+export function parseTpexSect(inx, ratio) {
+  const out = {}, pct = {};
+  for (const r of (inx?.tables || [])[0]?.data || []) {
+    const close = num(r[1]), ch = num(r[2]);
+    if (close && close - ch) pct[sectKey(r[0])] = (ch / (close - ch)) * 100;
+  }
+  for (const r of (ratio?.tables || [])[0]?.data || []) {
+    const k = sectKey(r[0]);
+    if (!k || SKIP.has(k) || /合計|總計/.test(k)) continue;
+    out[k] = [pct[k] ?? null, num(r[1])];
+  }
+  return out;
+}
+
 /* ---------- 證交所(上市) ---------- */
 // 回傳 { code: [close, vol, fb, fs, tb, ts, db, ds] }(單位:股),休市回傳 null
 export function parseTwse(quotes, t86) {
@@ -59,7 +100,14 @@ async function fetchTwse(ymd) {
   if (quotes.stat && quotes.stat !== "OK") return null;
   await sleep(1500);
   const t86 = await getJSON(`https://www.twse.com.tw/rwd/zh/fund/T86?date=${d}&selectType=ALLBUT0999&response=json`);
-  return parseTwse(quotes, t86);
+  const stocks = parseTwse(quotes, t86);
+  if (!stocks) return null;
+  let sect = {};
+  try {
+    await sleep(1500);
+    sect = parseTwseSect(quotes, await getJSON(`https://www.twse.com.tw/rwd/zh/afterTrading/BFIAMU?date=${d}&response=json`));
+  } catch (e) { console.log("twse sect", e.message); }
+  return { stocks, sect };
 }
 
 /* ---------- 櫃買(上櫃) ---------- */
@@ -92,7 +140,15 @@ async function fetchTpex(ymd) {
   const quotes = await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=${d}&response=json`);
   await sleep(1500);
   const insti = await getJSON(`https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&date=${d}&response=json`);
-  return parseTpex(quotes, insti);
+  const stocks = parseTpex(quotes, insti);
+  let sect = {};
+  try {
+    await sleep(1500);
+    const inx = await getJSON(`https://www.tpex.org.tw/www/zh-tw/indexInfo/sectinx?date=${d}&response=json`);
+    await sleep(1500);
+    sect = parseTpexSect(inx, await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/sectRatio?date=${d}&response=json`));
+  } catch (e) { console.log("tpex sect", e.message); }
+  return stocks && { stocks, sect };
 }
 
 /* ---------- 產業別(證交所 ISIN 公開清單,上市+上櫃) ---------- */
@@ -151,18 +207,21 @@ export async function step(log = console.log) {
   }
   if (!target) { log("up to date"); return { did: "none", more: false }; }
 
-  const tw = await fetchTwse(target);
-  if (!tw) { have[target] = "closed"; await s.setJSON("days", have); log(`${target} closed`); return { did: target, more: true }; }
-  let tp = null, tpErr = "";
-  try { tp = await fetchTpex(target); } catch (e) { tpErr = String(e.message || e); }
-  await s.setJSON(`day/${target}`, { tw, tp: tp || {} });
+  let tpErr = "";
+  const [twr, tpr] = await Promise.all([
+    fetchTwse(target),
+    fetchTpex(target).catch((e) => { tpErr = String(e.message || e); return null; }),
+  ]);
+  if (!twr) { have[target] = "closed"; await s.setJSON("days", have); log(`${target} closed`); return { did: target, more: true }; }
+  const tw = twr.stocks, tp = tpr?.stocks || null;
+  await s.setJSON(`day/${target}`, { tw, tp: tp || {}, sect: { 上市: twr.sect, 上櫃: tpr?.sect || {} } });
   const prev = have[target];
   have[target] = tp ? "ok" : `partial:${prev && prev.startsWith("partial") ? Number(prev.split(":")[1]) + 1 : 1}`;
   // 清掉太舊的
   const keep = new Set(wantedDates());
   for (const d of Object.keys(have)) if (!keep.has(d)) { delete have[d]; await s.delete(`day/${d}`); }
   await s.setJSON("days", have);
-  log(`${target} twse=${Object.keys(tw).length} tpex=${tp ? Object.keys(tp).length : "ERR " + tpErr}`);
+  log(`${target} twse=${Object.keys(tw).length} sect=${Object.keys(twr.sect).length} tpex=${tp ? Object.keys(tp).length + " sect=" + Object.keys(tpr.sect).length : "ERR " + tpErr}`);
   await build();
   return { did: target, more: true, tpexError: tpErr || undefined };
 }
@@ -198,7 +257,8 @@ export async function build() {
     });
     if (d.length >= 2) stocks.push([code, n, m, g, d]);
   }
-  const out = { date: dates.at(-1) || "", days: days.map(([d]) => d), status: Object.fromEntries(dates.map((d) => [d, have[d]])), built: new Date().toISOString(), stocks };
+  const sect = days.slice(-2).map(([d, v]) => ({ date: d, ...(v.sect || {}) }));
+  const out = { date: dates.at(-1) || "", days: days.map(([d]) => d), sect, status: Object.fromEntries(dates.map((d) => [d, have[d]])), built: new Date().toISOString(), stocks };
   await s.set("combined", JSON.stringify(out));
   return out;
 }
