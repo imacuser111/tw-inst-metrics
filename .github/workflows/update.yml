@@ -12,6 +12,7 @@ permissions:
   contents: write
   pages: write
   id-token: write
+  actions: write
 
 concurrency:
   group: update
@@ -30,6 +31,7 @@ jobs:
         with:
           node-version: 22
       - name: 抓證交所、櫃買資料
+        id: fetch
         run: node scripts/update.mjs
       - name: 存回倉庫
         run: |
@@ -45,3 +47,8 @@ jobs:
           path: public
       - id: deploy
         uses: actions/deploy-pages@v4
+      - name: 還沒抓完就再跑一輪
+        if: steps.fetch.outputs.more == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run update.yml --ref main
