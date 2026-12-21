@@ -117,12 +117,12 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
 
  <section class="view" id="v-bull">
   <div class="scroll"><table class="tbl" id="bullT"></table></div>
-  <p class="note">多方清單:當天成交 200 張以上、氣氛值 55 分以上,由高到低的前 50 檔。上榜天數是連續幾個交易日都在這份清單上。量比是今日成交量 ÷ 前 5 日平均量,1.3 倍以上算增量、2 倍以上算爆大量。股價紅底代表漲停、綠底代表跌停。</p>
+  <p class="note">多方清單:當天成交 200 張以上、氣氛值大於 0,由高到低的前 50 檔。上榜天數是連續幾個交易日都在這份清單上。量比是今日成交量 ÷ 前 5 日平均量,1.3 倍以上算增量、2 倍以上算爆大量。股價紅底代表漲停、綠底代表跌停。</p>
  </section>
 
  <section class="view" id="v-bear">
   <div class="scroll"><table class="tbl" id="bearT"></table></div>
-  <p class="note">空方清單:當天成交 200 張以上、氣氛值 45 分以下,由低到高的前 50 檔。其餘說明同多方。</p>
+  <p class="note">空方清單:當天成交 200 張以上、氣氛值小於 0,由低到高的前 50 檔。其餘說明同多方。</p>
  </section>
 
  <section class="view" id="v-industry">
@@ -159,15 +159,13 @@ input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
  </section>
 
  <details id="algo">
-  <summary>三個指標怎麼算(可調氣氛值權重)</summary>
+  <summary>三個指標怎麼算</summary>
   <ul>
    <li><b>法人淨買賣比(%)</b>=(外資+投信+自營商 買進張數 − 賣出張數)÷ 當日成交張數 × 100。正值代表法人站在買方。</li>
    <li><b>法人參與率(%)</b>= 法人(買進+賣出)張數 ÷(當日成交張數 × 2)× 100。</li>
-   <li><b>氣氛值(自訂指標,0~100,50 為中性)</b>= 50 + 法人權重 × tanh(近 5 日法人淨買賣比 ÷ 12) + 動能權重 × tanh(近 5 日漲跌幅% ÷ 6),再限制在 0~100。這是我們自己定義的分數,刻度依 2026 年 11~12 月的真實資料抓,讓大部分股票落在 20~80 分。</li>
+   <li><b>氣氛值</b>= 近 2 日漲跌幅% + 11.7 × 平滑後的每日漲跌幅%(新的一天占 20%)− 2.8 × 收盤價和 5 日指數均線的差距% − 1.7。只看股價,正值偏多、負值偏空,沒有上下限。產業與大盤的氣氛值是成分股氣氛值的平均。</li>
    <li>產業的值:成交張數與法人張數先加總再算比率;產業漲跌幅用「前一日收盤價 × 平均成交量」加權,並依日期對齊。</li>
   </ul>
-  <div class="sl"><label for="wF">法人權重</label><input type="range" id="wF" min="0" max="50" step="1" value="25"><output id="wFo">25</output></div>
-  <div class="sl"><label for="wM">動能權重</label><input type="range" id="wM" min="0" max="50" step="1" value="25"><output id="wMo">25</output></div>
   <p>資料時間:三大法人買賣超是收盤後公布的日資料,這裡的價格、成交量也是收盤後的日資料,平日 17:30、19:30、21:30 自動更新。</p>
  </details>
 </main>
@@ -207,10 +205,18 @@ function demo(){
 }
 
 /* ---------- 指標計算 ---------- */
-const W={F:25,M:25};
-try{const w=JSON.parse(localStorage.getItem('twinst-w')||'{}');if(w.F>=0)W.F=w.F;if(w.M>=0)W.M=w.M}catch(e){}
 const buy=x=>x.fb+x.tb+x.db,sell=x=>x.fs+x.ts+x.ds;
-const moodOf=(F5,M5)=>Math.max(0,Math.min(100,50+W.F*Math.tanh(F5/12)+W.M*Math.tanh(M5/6)));
+// 氣氛值:只看股價。近 2 日漲跌幅 + 平滑後的每日漲跌幅(每天 20%)− 收盤價和 5 日指數均線的差距
+// 係數由 6 檔股票、126 個日資料擬合;closes 由舊到新,最後一筆是當天
+function moodC(c){
+ const n=c.length;if(n<3)return NaN;
+ let e5=c[0],er=null;
+ for(let i=1;i<n;i++){e5=c[i]/3+e5*2/3;const r=(c[i]/c[i-1]-1)*100;er=er==null?r:.2*r+.8*er}
+ const ret2=(c[n-1]/c[n-3]-1)*100,bias5=(c[n-1]/e5-1)*100;
+ return .997*ret2-2.812*bias5+11.712*er-1.723;
+}
+const moodTag=v=>v>2?'偏多':v<-2?'偏空':'中性';
+const avgMood=arr=>{const v=arr.map(x=>x.mood).filter(Number.isFinite);return v.length?sum(v)/v.length:NaN};
 // d 是這檔股票由舊到新的日資料;end 是要算到第幾筆(不含),預設全部
 function stockStats(s,end=s.d.length){
  const d=s.d.slice(0,end),L=d.at(-1),P=d.at(-2),l5=d.slice(-5),b6=d.at(-6)||d[0],pv=d.slice(-6,-1);
@@ -220,7 +226,7 @@ function stockStats(s,end=s.d.length){
   net:L.vol?net/L.vol*100:NaN,part:L.vol?(buy(L)+sell(L))/(L.vol*2)*100:NaN,
   F5:sum(l5.map(x=>buy(x)-sell(x)))/(sum(l5.map(x=>x.vol))||1)*100,M5:(L.close/b6.close-1)*100,
   f:L.fb-L.fs,tr:L.tb-L.ts,dl:L.db-L.ds,vol:L.vol,vr:pvAvg?L.vol/pvAvg:NaN};
- r.mood=moodOf(r.F5,r.M5);
+ r.mood=moodC(d.map(x=>x.close));
  if(P){const up=limitPx(P.close,1),dn=limitPx(P.close,-1);r.lu=L.close>=up-1e-9;r.ld=L.close<=dn+1e-9}
  r.avgVol=pvAvg;return r;
 }
@@ -241,7 +247,7 @@ function groupStats(name,members){
   F5:sum(l5.map(x=>buy(x)-sell(x)))/(sum(l5.map(x=>x.vol))||1)*100,M5:(idx.at(-1)/idx[Math.max(0,idx.length-6)]-1)*100};
  const E=DATA&&DATA.etf&&DATA.etf[dates.at(-1)];
  if(E&&vol){let eb=0,es=0;for(const s of members){const x=E.d[s.c];if(x){eb+=x[0];es+=x[1]}}r.etf=(eb-es)/vol*100}
- r.mood=moodOf(r.F5,r.M5);return r;
+ r.mood=avgMood(members.filter(s=>s.d.length>=3&&s.d.at(-1).t===dates.at(-1)).map(s=>({mood:moodC(s.d.map(x=>x.close))})));return r;
 }
 
 /* ---------- 盤中即時(Cloudflare 中繼) ---------- */
@@ -261,7 +267,7 @@ function liveStats(s){
  if(!q)return base;
  const[p,y,v,o,h,l]=q,frac=dayFrac(LIVE.t),av5=sum(s.d.slice(-5).map(x=>x.vol))/Math.min(5,s.d.length),b5=s.d.at(-5)||s.d[0];
  const r={...base,t:LIVE.date,close:p,prev:y,chgAbs:p-y,chg:(p/y-1)*100,o,h,l,vol:v,vr:av5?v/frac/av5:NaN,M5:(p/b5.close-1)*100,live:true};
- r.mood=moodOf(r.F5,r.M5);r.lu=p>=limitPx(y,1)-1e-9;r.ld=p<=limitPx(y,-1)+1e-9;return r;
+ r.mood=moodC([...s.d.map(x=>x.close),p]);r.lu=p>=limitPx(y,1)-1e-9;r.ld=p<=limitPx(y,-1)+1e-9;return r;
 }
 const MINVOL=200; // 清單只收當天成交 200 張以上的股票,避免冷門股被極端值推上榜
 /* ---------- 狀態 ---------- */
@@ -270,20 +276,20 @@ let curStock=null,curInd=null,stockTab='trend',instTab='all';
 const sortS={bull:{k:'mood',d:-1},bear:{k:'mood',d:1},ind:{k:'mood',d:-1},indM:{k:'chg',d:-1},sec:{k:'pct',d:-1}};
 let indF='bull',secM='上市';
 
-const pick=arr=>({bull:new Set(arr.filter(x=>x[1]>=55).sort((a,b)=>b[1]-a[1]).slice(0,50).map(x=>x[0])),bear:new Set(arr.filter(x=>x[1]<=45).sort((a,b)=>a[1]-b[1]).slice(0,50).map(x=>x[0]))});
+const pick=arr=>({bull:new Set(arr.filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,50).map(x=>x[0])),bear:new Set(arr.filter(x=>x[1]<0).sort((a,b)=>a[1]-b[1]).slice(0,50).map(x=>x[0]))});
 // 產業/大盤套上盤中漲跌
 function liveGroup(g,key){
  const pc=LIVEON&&LIVE.series?.pct?.[key];
  if(!pc||!pc.length||pc.at(-1)==null)return g;
  const chg=pc.at(-1),base=g.idx[Math.max(0,g.idx.length-5)];
  const r={...g,chg,M5:(g.idx.at(-1)*(1+chg/100)/base-1)*100,live:LIVESER()?pc:null,liveVol:LIVE.series.vol?.[key]||[]};
- r.mood=moodOf(r.F5,r.M5);return r;
+ return r;
 }
 function computeAll(){
  ST=DATA.stocks.filter(s=>s.d.length>=2).map(liveStats);
  BYC=Object.fromEntries(ST.map(s=>[s.code,s]));
  BYG={};for(const s of DATA.stocks)(BYG[s.g]??=[]).push(s);
- GR=Object.entries(BYG).map(([g,m])=>liveGroup(groupStats(g,m),g));
+ GR=Object.entries(BYG).map(([g,m])=>{const r=liveGroup(groupStats(g,m),g);r.mood=avgMood(m.map(x=>BYC[x.c]).filter(Boolean));return r});
  // 多方/空方清單與上榜天數(往回看 10 個交易日)
  const dates=[...new Set(DATA.stocks.flatMap(s=>s.d.map(x=>x.t)))].sort().slice(-6);
  const daily=dates.map(t=>{const arr=[];for(const s of DATA.stocks){const i=s.d.findIndex(x=>x.t===t);if(i>=1&&s.d[i].vol>=MINVOL)arr.push([s.c,stockStats(s,i+1).mood])}
@@ -346,8 +352,8 @@ document.addEventListener('click',e=>{const i=e.target.closest('.info');if(!i)re
 /* ---------- 市場氛圍 ---------- */
 function renderMood(){
  const part=['上市','上櫃'].map(m=>{const mem=DATA.stocks.filter(s=>s.m===m);if(!mem.length)return'';
-  const g=liveGroup(groupStats(m,mem),m),lab=m==='上市'?'加權':'櫃買';
-  const [t,c,h]=g.mood>=55?['偏多','var(--up)',1]:g.mood<=45?['偏空','var(--dn)',0]:['中性','var(--mut)',1];
+  const g=liveGroup(groupStats(m,mem),m),lab=m==='上市'?'加權':'櫃買';g.mood=avgMood(ST.filter(x=>x.mkt===m));
+  const t=moodTag(g.mood),[c,h]=t==='偏多'?['var(--up)',1]:t==='偏空'?['var(--dn)',0]:['var(--mut)',1];
   return`<span style="color:${c}" title="氣氛值 ${fx(g.mood)}">${face(h,c)}<b>${lab}${t}</b></span>`}).filter(Boolean);
  $('mood').innerHTML='<span>市場氛圍</span>'+part.map(p=>'<i class="sep"></i>'+p).join('');
  $('dateTag').textContent=LIVEON?`盤中 ${hmStr(LIVE.t)}`:'資料日 '+(DATA.date||'');
@@ -364,7 +370,7 @@ for(const side of['bull','bear']){bindSort(side+'T',side,()=>renderList(side));$
 /* ---------- 產業 ---------- */
 function renderInd(){
  const st=sortS.ind;
- let g=GR.filter(x=>indF==='all'||(indF==='bull'?x.mood>50:x.mood<50));
+ let g=GR.filter(x=>indF==='all'||(indF==='bull'?x.mood>0:x.mood<0));
  if(indF==='bear'&&st.k==='mood'&&st.d<0)st.d=1;if(indF==='bull'&&st.k==='mood'&&st.d>0)st.d=-1;
  g=sortBy(g,st);
  $('indT').innerHTML=head('ind',[['name','產業名稱'],['chg','漲跌幅'],['mood','氣氛值'],['M5',LIVESER()?'產業即時走勢':'近期走勢'],['net',infoTh('net','法人淨買賣占比(%)<br>主動式ETF淨增減(%)')],['part',infoTh('part','法人<br>參與率(%)')]],st)+
@@ -377,10 +383,10 @@ $('indSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!
 function openInd(g){curInd=g;location.hash='ind';renderIndDetail()}
 function renderIndDetail(){
  const mem=BYG[curInd];if(!mem){$('indOut').innerHTML='<p class="note">找不到這個產業。</p>';return}
- const g=liveGroup(groupStats(curInd,mem),curInd),st=sortS.indM;
+ const g=liveGroup(groupStats(curInd,mem),curInd),st=sortS.indM;g.mood=avgMood(mem.map(x=>BYC[x.c]).filter(Boolean));
  const rows=sortBy(mem.filter(s=>s.d.length>=2).map(s=>BYC[s.c]).filter(Boolean),st);
  $('indOut').innerHTML=`<div class="sh"><h2>${esc(curInd)}</h2><span class="big ${cls(g.chg)}">${sg(g.chg)}%</span><span class="flat">${g.n} 檔</span></div>
- <div class="kpis"><div class="kpi"><div>氣氛值</div><b class="gold">${fx(g.mood,1)}</b><small>${g.mood>=55?'偏多':g.mood<=45?'偏空':'中性'}</small></div>
+ <div class="kpis"><div class="kpi"><div>氣氛值</div><b class="gold">${fx(g.mood,1)}</b><small>${moodTag(g.mood)}</small></div>
  <div class="kpi"><div>法人淨買賣比</div><b class="${cls(g.net)}">${sg(g.net)}%</b><small>5日 ${sg(g.F5)}%</small></div>
  <div class="kpi"><div>法人參與率</div><b>${fx(g.part,1)}%</b><small>買賣超 ${sg(g.lots,0)} 張</small></div></div>
  <svg class="chart" id="indChart" height="230" role="img" aria-label="產業指數走勢與成交量"></svg>
@@ -446,7 +452,7 @@ async function showStock(code){
  $('sInput').value=`${raw.c} ${raw.n}`;
  $('sOut').innerHTML=`<div class="sh"><h2>${esc(s.name)}</h2><span class="flat">${esc(s.code)}・${esc(s.mkt)}・<a href="#ind" data-goind="${esc(s.g)}">${esc(s.g)}</a></span></div>
  <div class="sh"><span class="pxl ${cls(s.chg)}">${pxFmt(s.close)}</span><span class="${cls(s.chg)}">${sg(s.chgAbs,s.close>=100?1:2)} (${sg(s.chg)}%)</span>${s.lu?'<span class="px lu">漲停</span>':s.ld?'<span class="px ld">跌停</span>':''}<span class="flat">成交 ${fmtN(s.vol)} 張 ${vrBadge(s.vr)}</span></div>
- <div class="kpis"><div class="kpi"><div>氣氛值</div><b class="gold">${fx(s.mood,1)}</b><small>${s.mood>=55?'偏多':s.mood<=45?'偏空':'中性'}</small></div>
+ <div class="kpis"><div class="kpi"><div>氣氛值</div><b class="gold">${fx(s.mood,1)}</b><small>${moodTag(s.mood)}</small></div>
  <div class="kpi"><div>法人淨買賣比</div><b class="${cls(s.net)}">${sg(s.net)}%</b><small>5日 ${sg(s.F5)}%</small></div>
  <div class="kpi"><div>法人參與率</div><b>${fx(s.part,1)}%</b><small>買賣超 ${sg(s.lots,0)} 張</small></div></div>
  ${s.live?`<p class="note" id="liveNote">盤中即時報價(約 5 秒延遲),法人數字為前一交易日。</p>`:''}
@@ -534,8 +540,6 @@ bindSort('secT','sec',renderSect);
 $('secT').addEventListener('click',e=>{const tr=e.target.closest('tr[data-g]');if(tr&&BYG[tr.dataset.g])openInd(tr.dataset.g)});
 $('secSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;secM=b.dataset.m;for(const x of $('secSeg').children)x.classList.toggle('on',x===b);renderSect()});
 
-/* ---------- 權重 ---------- */
-for(const k of['F','M']){const el=$('w'+k);el.value=W[k];$('w'+k+'o').textContent=W[k];el.addEventListener('input',()=>{W[k]=+el.value;$('w'+k+'o').textContent=el.value;try{localStorage.setItem('twinst-w',JSON.stringify(W))}catch(e){}computeAll();renderAll()})}
 
 /* ---------- 路由 ---------- */
 const VIEWS=['bull','bear','industry','sector','ind','stock'];

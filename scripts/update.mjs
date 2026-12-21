@@ -1,10 +1,10 @@
-// GitHub Actions 每天跑:補齊最近 60 個交易日的證交所、櫃買資料,產生 public/data.json(最近 20 天)與 public/s/代號.json(每檔 60 天)
+// GitHub Actions 每天跑:補齊最近 60 個交易日的證交所、櫃買資料,產生 public/data.json(最近 30 天)與 public/s/代號.json(每檔 60 天)
 // 用法:node scripts/update.mjs
 import { readFile, writeFile, mkdir, rm, appendFile } from "node:fs/promises";
 const T0 = Date.now(), BUDGET = 30 * 60e3; // 每次最多抓 30 分鐘,先存檔,剩下的下一輪繼續
 import { fetchTwse, fetchTpex, fetchIndustry, tpeNow, iso } from "./lib.mjs";
 
-const KEEP_DAYS = 20; // 首頁資料用的天數
+const KEEP_DAYS = 30; // 首頁資料用的天數(氣氛值的平滑要 30 天才夠準)
 const HIST_DAYS = 60; // 個股歷史保留的天數
 const DATA = new URL("../data/", import.meta.url);
 const OUT = new URL("../public/data.json", import.meta.url);
