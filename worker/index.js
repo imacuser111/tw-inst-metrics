@@ -1,0 +1,143 @@
+// 台股盤中即時中繼(Cloudflare Worker)
+// - 每分鐘(盤中)向證交所基本市況報導網站抓全市場成交價,算出各產業與大盤的盤中漲跌,存進 KV
+// - GET /live   最新快照與今日每分鐘產業走勢
+// - GET /quote?c=2330,6488  個股即時報價(最多 10 檔,快取 5 秒)
+// - GET /status 最後一次抓取的狀態
+// - GET /run    手動抓一次(60 秒內只能一次),部署後測試用
+const PAGES = "https://imacuser111.github.io/tw-inst-metrics/";
+const MIS = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp";
+const HEAD = { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" };
+const UA = { "User-Agent": "Mozilla/5.0 (tw-inst-metrics)", Referer: "https://mis.twse.com.tw/stock/index.jsp", Accept: "application/json" };
+const BATCH = 50;
+
+const tpe = () => new Date(Date.now() + 8 * 3600e3);
+const hhmm = (d) => d.getUTCHours() * 100 + d.getUTCMinutes();
+const ymd = (d) => d.toISOString().slice(0, 10);
+const json = (v, extra = {}) => new Response(JSON.stringify(v), { headers: { ...HEAD, ...extra } });
+const num = (s) => { const n = parseFloat(s); return Number.isFinite(n) && n > 0 ? n : NaN; };
+const r2 = (x) => Math.round(x * 100) / 100;
+
+// 成交價;還沒成交時用最佳買賣價中間
+function price(m) {
+  const z = num(m.z);
+  if (z) return z;
+  const b = num(String(m.b || "").split("_")[0]), a = num(String(m.a || "").split("_")[0]);
+  if (b && a) return (a + b) / 2;
+  return b || a || NaN;
+}
+
+async function getMeta(env) {
+  const cached = await env.LIVE.get("meta", "json");
+  if (cached && Date.now() - cached.fetched < 6 * 3600e3) return cached;
+  const r = await fetch(PAGES + "meta.json", { cf: { cacheTtl: 300 } });
+  if (!r.ok) { if (cached) return cached; throw new Error("meta.json " + r.status); }
+  const m = await r.json();
+  const v = { fetched: Date.now(), codes: m.codes };
+  await env.LIVE.put("meta", JSON.stringify(v));
+  return v;
+}
+
+async function mis(list) {
+  const url = `${MIS}?ex_ch=${list.join("|")}&json=1&delay=0&_=${Date.now()}`;
+  const r = await fetch(url, { headers: UA });
+  if (!r.ok) throw new Error("MIS HTTP " + r.status);
+  const j = await r.json();
+  return j.msgArray || [];
+}
+
+async function snapshot(env, force = false) {
+  const now = tpe(), t = hhmm(now), date = ymd(now), wd = now.getUTCDay();
+  if (!force && (wd === 0 || wd === 6 || t < 900 || t > 1335)) return { skipped: true, t };
+  const meta = await getMeta(env);
+  const codes = meta.codes; // [代號, tse|otc, 產業, 權重, 平均張數]
+  const batches = [];
+  for (let i = 0; i < codes.length; i += BATCH) batches.push(codes.slice(i, i + BATCH).map((c) => `${c[1]}_${c[0]}.tw`));
+  const got = {};
+  let fail = 0, lastErr = "";
+  for (let i = 0; i < batches.length; i += 6) {
+    const res = await Promise.allSettled(batches.slice(i, i + 6).map(mis));
+    for (const x of res) {
+      if (x.status === "rejected") { fail++; lastErr = String(x.reason?.message || x.reason); continue; }
+      for (const m of x.value) {
+        const p = price(m), y = num(m.y);
+        if (!p || !y) continue;
+        got[m.c] = [r2(p), y, Math.round(parseFloat(m.v) || 0), num(m.o) || p, num(m.h) || p, num(m.l) || p];
+      }
+    }
+  }
+  const n = Object.keys(got).length;
+  if (!n) {
+    await env.LIVE.put("status", JSON.stringify({ at: new Date().toISOString(), date, t, ok: 0, fail, err: lastErr }));
+    throw new Error("沒有抓到任何報價 " + lastErr);
+  }
+  // 產業與大盤:Σ 權重 ×(現價/昨收 − 1)÷ Σ 權重
+  const agg = {}, vol = {};
+  for (const [c, mk, g, w] of codes) {
+    const q = got[c];
+    if (!q) continue;
+    for (const k of [g, mk === "tse" ? "上市" : "上櫃"]) {
+      const a = (agg[k] ??= [0, 0]);
+      a[0] += w * (q[0] / q[1] - 1); a[1] += w;
+      vol[k] = (vol[k] || 0) + q[2];
+    }
+  }
+  const prev = await env.LIVE.get("live", "json");
+  const series = prev && prev.date === date ? prev.series : { t: [], pct: {}, vol: {} };
+  if (series.t.at(-1) !== t) {
+    series.t.push(t);
+    for (const [k, [s, w]] of Object.entries(agg)) {
+      (series.pct[k] ??= []).push(w ? Math.round((s / w) * 1e4) / 100 : null);
+      (series.vol[k] ??= []).push(vol[k]);
+    }
+    // 補齊這分鐘沒資料的產業,讓陣列長度一致
+    for (const k of Object.keys(series.pct)) while (series.pct[k].length < series.t.length) series.pct[k].push(series.pct[k].at(-1) ?? null);
+    for (const k of Object.keys(series.vol)) while (series.vol[k].length < series.t.length) series.vol[k].push(series.vol[k].at(-1) ?? 0);
+  }
+  const live = { date, t, at: new Date().toISOString(), s: got, series };
+  await env.LIVE.put("live", JSON.stringify(live));
+  const st = { at: live.at, date, t, ok: n, fail, err: lastErr };
+  await env.LIVE.put("status", JSON.stringify(st));
+  return st;
+}
+
+export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(snapshot(env).catch((e) => console.log("snapshot", e.message)));
+  },
+  async fetch(req, env, ctx) {
+    const url = new URL(req.url);
+    if (req.method === "OPTIONS") return new Response(null, { headers: { ...HEAD, "access-control-allow-methods": "GET" } });
+    try {
+      if (url.pathname === "/live") {
+        const v = await env.LIVE.get("live");
+        return new Response(v || "{}", { headers: { ...HEAD, "cache-control": "public, max-age=20" } });
+      }
+      if (url.pathname === "/status") return new Response((await env.LIVE.get("status")) || "{}", { headers: HEAD });
+      if (url.pathname === "/quote") {
+        const cache = caches.default, key = new Request(url.toString());
+        const hit = await cache.match(key);
+        if (hit) return hit;
+        const want = (url.searchParams.get("c") || "").split(",").map((x) => x.trim()).filter((x) => /^[0-9A-Z]{4,6}$/.test(x)).slice(0, 10);
+        if (!want.length) return json({ error: "c 參數要放股票代號" }, {});
+        const meta = await getMeta(env).catch(() => ({ codes: [] }));
+        const mk = Object.fromEntries(meta.codes.map((c) => [c[0], c[1]]));
+        // 不知道上市或上櫃時兩邊都問,證交所只會回有的那一邊
+        const ms = await mis(want.flatMap((c) => (mk[c] ? [`${mk[c]}_${c}.tw`] : [`tse_${c}.tw`, `otc_${c}.tw`])));
+        const out = {};
+        for (const m of ms) out[m.c] = { p: price(m), y: num(m.y), v: Math.round(parseFloat(m.v) || 0), o: num(m.o), h: num(m.h), l: num(m.l), tv: Math.round(parseFloat(m.tv) || 0), time: m.t || "", d: m.d || "" };
+        const res = json({ at: new Date().toISOString(), q: out }, { "cache-control": "public, max-age=5" });
+        ctx.waitUntil(cache.put(key, res.clone()));
+        return res;
+      }
+      if (url.pathname === "/run") {
+        const last = Number(await env.LIVE.get("lastRun")) || 0;
+        if (Date.now() - last < 60e3) return json({ error: "60 秒內只能手動跑一次" });
+        await env.LIVE.put("lastRun", String(Date.now()));
+        return json(await snapshot(env, true));
+      }
+      return json({ ok: true, endpoints: ["/live", "/quote?c=2330", "/status"] });
+    } catch (e) {
+      return json({ error: String(e.message || e) });
+    }
+  },
+};

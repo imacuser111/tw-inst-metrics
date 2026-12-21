@@ -115,6 +115,12 @@ async function build(meta, have) {
     }
     if (h.length) await writeJSON(new URL(`${code}.json`, SDIR), { d: h });
   }
+  // 給 Cloudflare 即時中繼用:代號、市場、產業、權重(收盤價 × 平均張數)
+  const meta2 = stocks.map(([c, , m, g, d]) => {
+    const L = d.at(-1), av = d.reduce((a, x) => a + x[2], 0) / d.length;
+    return [c, m === "上市" ? "tse" : "otc", g, Math.round(L[1] * av), Math.round(av)];
+  });
+  await writeJSON(new URL("../public/meta.json", import.meta.url), { date: days.at(-1)?.[0] || "", codes: meta2 });
   const sect = days.slice(-2).map(([d, v]) => ({ date: d, ...(v.sect || {}) }));
   const out = { date: days.at(-1)?.[0] || "", days: days.map(([d]) => d), sect, status: Object.fromEntries(dates.map((d) => [d, have[d]])), built: new Date().toISOString(), stocks };
   await mkdir(new URL(".", OUT), { recursive: true });

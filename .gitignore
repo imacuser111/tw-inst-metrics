@@ -1,4 +1,7 @@
 node_modules
 .netlify
 public/data.json
+public/meta.json
 public/s/
+worker/node_modules
+worker/.wrangler
