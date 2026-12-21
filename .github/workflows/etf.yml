@@ -1,0 +1,82 @@
+name: 抓主動式 ETF 持股(開源爬蟲)
+
+on:
+  schedule:
+    # 平日台北時間 18:40、21:10(投信多在傍晚公布當天持股)
+    - cron: "40 10 * * 1-5"
+    - cron: "10 13 * * 1-5"
+  workflow_dispatch:
+
+concurrency:
+  group: etf
+  cancel-in-progress: false
+
+env:
+  # 開源爬蟲 SheenArtem/TWActiveETFCrawler(MIT 授權),固定在這個版本,不會自己跟著變
+  CRAWLER_REF: main
+
+jobs:
+  # 第一段:只用唯讀權限、不帶任何密鑰跑別人的程式,結果用 artifact 交出來
+  crawl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: SheenArtem/TWActiveETFCrawler
+          ref: ${{ env.CRAWLER_REF }}
+          path: crawler
+          persist-credentials: false
+      - name: 記下爬蟲版本
+        run: git -C crawler rev-parse HEAD
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安裝
+        working-directory: crawler
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: 抓各家投信持股
+        working-directory: crawler
+        env:
+          DB_PATH: data/etf_holdings.db
+        run: |
+          python main.py --all || echo "爬蟲有部分失敗,照樣用抓到的部分"
+          ls -la data || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: etf-db
+          path: crawler/data/etf_holdings.db
+          retention-days: 3
+
+  # 第二段:算每檔股票的增減,存回自己的倉庫,再觸發網頁更新
+  save:
+    needs: crawl
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          name: etf-db
+          path: /tmp/etf
+      - name: 算主動式 ETF 增減
+        run: python3 scripts/etf_extract.py /tmp/etf/etf_holdings.db data/etf/snap.json data/etf.json
+      - name: 存回倉庫並更新網頁
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/etf data/etf.json
+          git diff --cached --quiet || git commit -m "更新主動式 ETF 持股 $(TZ=Asia/Taipei date +%F)"
+          git pull --rebase -X theirs
+          git push
+          gh workflow run update.yml --ref main

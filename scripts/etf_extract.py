@@ -1,0 +1,49 @@
+"""讀開源爬蟲 TWActiveETFCrawler 產生的 SQLite,算出每檔股票「主動式 ETF 持股張數的日增減」。
+
+用法:python3 scripts/etf_extract.py <etf_holdings.db> <data/etf/snap.json> <data/etf.json>
+
+snap.json 保存每檔 ETF 最近兩個持股日的快照({股票代號: 股數}),
+etf.json 給網頁用:{date, n, etfs, d: {股票代號: [加碼張數, 減碼張數]}}。
+"""
+import json, re, sqlite3, sys
+from collections import defaultdict
+from pathlib import Path
+
+db, snap_path, out_path = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+snap = json.loads(snap_path.read_text()) if snap_path.exists() else {}
+
+con = sqlite3.connect(db)
+rows = con.execute("SELECT etf_code, stock_code, shares, date FROM holdings").fetchall()
+by = defaultdict(lambda: defaultdict(dict))  # etf -> date -> {stock: shares}
+for etf, code, shares, date in rows:
+    code = str(code or "").strip()
+    if not re.fullmatch(r"\d{4}", code):  # 只算台股普通股(4 碼),跳過現金、期貨、債券
+        continue
+    d = str(date)[:10].replace("/", "-")
+    by[etf][d][code] = by[etf][d].get(code, 0) + float(shares or 0)
+
+# 合併進快照,每檔 ETF 只留最近兩個持股日
+for etf, dates in by.items():
+    cur = dict(snap.get(etf, []))
+    cur.update(dates)
+    snap[etf] = sorted(cur.items())[-2:]
+
+latest = max((v[-1][0] for v in snap.values() if v), default="")
+delta = defaultdict(lambda: [0.0, 0.0])
+used = []
+for etf, v in sorted(snap.items()):
+    if len(v) < 2 or v[-1][0] != latest:  # 這檔今天沒更新或還沒有前一天可比,就不算
+        continue
+    (_, a), (_, b) = v[-2], v[-1]
+    used.append(etf)
+    for code in set(a) | set(b):
+        x = (b.get(code, 0) - a.get(code, 0)) / 1000  # 股 → 張
+        if x > 0: delta[code][0] += x
+        elif x < 0: delta[code][1] -= x
+
+snap_path.parent.mkdir(parents=True, exist_ok=True)
+snap_path.write_text(json.dumps(snap, ensure_ascii=False, separators=(",", ":")))
+out = {"date": latest, "n": len(used), "etfs": used,
+       "d": {c: [round(b, 1), round(s, 1)] for c, (b, s) in sorted(delta.items()) if b or s}}
+out_path.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
+print(f"持股日 {latest}:{len(snap)} 檔 ETF 有資料,{len(used)} 檔可比前一日,{len(out['d'])} 檔股票有增減")
