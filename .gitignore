@@ -1,2 +1,4 @@
 node_modules
 .netlify
+public/data.json
+public/s/

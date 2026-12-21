@@ -1,9 +1,10 @@
-// GitHub Actions 每天跑:補齊最近 20 個交易日的證交所、櫃買資料,產生 public/data.json
+// GitHub Actions 每天跑:補齊最近 60 個交易日的證交所、櫃買資料,產生 public/data.json(最近 20 天)與 public/s/代號.json(每檔 60 天)
 // 用法:node scripts/update.mjs
 import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
 import { fetchTwse, fetchTpex, fetchIndustry, tpeNow, iso } from "./lib.mjs";
 
-const KEEP_DAYS = 20;
+const KEEP_DAYS = 20; // 首頁資料用的天數
+const HIST_DAYS = 60; // 個股歷史保留的天數
 const DATA = new URL("../data/", import.meta.url);
 const OUT = new URL("../public/data.json", import.meta.url);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -13,7 +14,7 @@ const writeJSON = (u, v) => writeFile(u, JSON.stringify(v));
 function wantedDates() {
   const now = tpeNow(), out = [];
   const after = now.getUTCHours() * 60 + now.getUTCMinutes() >= 17 * 60; // 17:00 後才抓當天
-  for (let i = after ? 0 : 1; out.length < 40 && i < 60; i++) {
+  for (let i = after ? 0 : 1; out.length < 100 && i < 150; i++) {
     const d = new Date(now.getTime() - i * 864e5), w = d.getUTCDay();
     if (w > 0 && w < 6) out.push(iso(d));
   }
@@ -30,12 +31,20 @@ async function main() {
   }
   const daysUrl = new URL("days.json", DATA);
   const have = await readJSON(daysUrl, {}); // date -> ok | closed | partial:n
+  // 舊格式(沒有開高低)的日子要重抓
+  const stale = new Set();
+  for (const d of Object.keys(have)) {
+    if (have[d] === "closed") continue;
+    const v = await readJSON(new URL(`days/${d}.json`, DATA), null);
+    const row = v && Object.values(v.tw || {})[0];
+    if (!row || row.length < 11) stale.add(d);
+  }
   let fetched = 0, twseFail = 0;
-  for (let loop = 0; loop < 30; loop++) {
+  for (let loop = 0; loop < 100; loop++) {
     let trading = 0, target = null;
     for (const d of wantedDates()) {
-      if (trading >= KEEP_DAYS + 1) break;
-      const st = have[d];
+      if (trading >= HIST_DAYS + 1) break;
+      const st = stale.has(d) ? undefined : have[d];
       if (st === "ok") { trading++; continue; }
       if (st === "closed") continue;
       if (st && st.startsWith("partial") && Number(st.split(":")[1]) >= 3) { trading++; continue; }
@@ -49,9 +58,11 @@ async function main() {
       twr = await fetchTwse(target);
     } catch (e) {
       console.log(`${target} 證交所失敗:${e.message}`);
+      stale.delete(target);
       if (++twseFail >= 2) break;
       await sleep(5000); continue;
     }
+    stale.delete(target);
     if (!twr) { have[target] = "closed"; console.log(`${target} 休市`); await writeJSON(daysUrl, have); continue; }
     const tpr = await fetchTpex(target).catch((e) => { tpErr = String(e.message || e); return null; });
     const tp = tpr?.stocks || null;
@@ -76,23 +87,39 @@ async function main() {
 }
 
 async function build(meta, have) {
-  const dates = Object.keys(have).filter((d) => have[d] !== "closed").sort().slice(-KEEP_DAYS);
-  const days = [];
-  for (const d of dates) { const v = await readJSON(new URL(`days/${d}.json`, DATA), null); if (v) days.push([d, v]); }
+  const all = Object.keys(have).filter((d) => have[d] !== "closed").sort().slice(-HIST_DAYS);
+  const hist = [];
+  for (const d of all) { const v = await readJSON(new URL(`days/${d}.json`, DATA), null); if (v) hist.push([d, v]); }
+  const days = hist.slice(-KEEP_DAYS), dates = days.map(([d]) => d);
+  const lots = (x) => Math.round((x || 0) / 1000);
   const stocks = [];
+  const SDIR = new URL("../public/s/", import.meta.url);
+  await rm(SDIR, { recursive: true, force: true });
+  await mkdir(SDIR, { recursive: true });
   for (const [code, [n, m, g]] of Object.entries(meta.map)) {
+    const row = (v) => (m === "上市" ? v.tw : v.tp)[code];
     const d = [];
     days.forEach(([, v], i) => {
-      const r = (m === "上市" ? v.tw : v.tp)[code];
-      if (r) d.push([i, r[0], ...r.slice(1).map((x) => Math.round(x / 1000))]);
+      const r = row(v);
+      if (!r) return;
+      const e = [i, r[0], ...r.slice(1, 8).map(lots)];
+      if (i === days.length - 1) e.push(r[8] ?? r[0], r[9] ?? r[0], r[10] ?? r[0]); // 最後一天附開高低
+      d.push(e);
     });
     if (d.length >= 2) stocks.push([code, n, m, g, d]);
+    // 個股歷史:[日期, 開, 高, 低, 收, 量(張), 外資, 投信, 自營](法人為買賣超張數)
+    const h = [];
+    for (const [t, v] of hist) {
+      const r = row(v);
+      if (r) h.push([t, r[8] ?? r[0], r[9] ?? r[0], r[10] ?? r[0], r[0], lots(r[1]), lots(r[2] - r[3]), lots(r[4] - r[5]), lots(r[6] - r[7])]);
+    }
+    if (h.length) await writeJSON(new URL(`${code}.json`, SDIR), { d: h });
   }
   const sect = days.slice(-2).map(([d, v]) => ({ date: d, ...(v.sect || {}) }));
   const out = { date: days.at(-1)?.[0] || "", days: days.map(([d]) => d), sect, status: Object.fromEntries(dates.map((d) => [d, have[d]])), built: new Date().toISOString(), stocks };
   await mkdir(new URL(".", OUT), { recursive: true });
   await writeJSON(OUT, out);
-  console.log(`data.json:${stocks.length} 檔,${days.length} 個交易日,最新 ${out.date}`);
+  console.log(`data.json:${stocks.length} 檔,${days.length} 個交易日,最新 ${out.date};個股歷史 ${hist.length} 天`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

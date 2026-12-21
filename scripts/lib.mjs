@@ -78,7 +78,8 @@ export function parseTwse(quotes, t86) {
   for (const r of tbl.data) {
     const close = num(r[qi("收盤價")]);
     if (!close) continue;
-    out[String(r[qi("證券代號")]).trim()] = [close, num(r[qi("成交股數")]), 0, 0, 0, 0, 0, 0];
+    // [收盤, 成交股數, 外資買, 外資賣, 投信買, 投信賣, 自營買, 自營賣, 開盤, 最高, 最低]
+    out[String(r[qi("證券代號")]).trim()] = [close, num(r[qi("成交股數")]), 0, 0, 0, 0, 0, 0, num(r[qi("開盤價")]) || close, num(r[qi("最高價")]) || close, num(r[qi("最低價")]) || close];
   }
   if (t86?.stat === "OK" && Array.isArray(t86.fields)) {
     const f = t86.fields, fi = (n) => f.indexOf(n);
@@ -121,11 +122,13 @@ export function parseTpex(quotes, insti) {
   if (!qt?.data?.length) return null;
   const f = qt.fields || [];
   const ci = f.findIndex((x) => /收盤/.test(x)), vi = f.findIndex((x) => /成交股數/.test(x));
+  const oi = f.findIndex((x) => /開盤/.test(x)), hi = f.findIndex((x) => /最高/.test(x)), li = f.findIndex((x) => /最低/.test(x));
   const out = {};
   for (const r of qt.data) {
     const close = num(r[ci >= 0 ? ci : 2]);
     if (!close) continue;
-    out[String(r[0]).trim()] = [close, num(r[vi >= 0 ? vi : 8]), 0, 0, 0, 0, 0, 0];
+    out[String(r[0]).trim()] = [close, num(r[vi >= 0 ? vi : 8]), 0, 0, 0, 0, 0, 0,
+      num(r[oi >= 0 ? oi : 4]) || close, num(r[hi >= 0 ? hi : 5]) || close, num(r[li >= 0 ? li : 6]) || close];
   }
   const it = (insti?.tables || []).find((t) => t.data?.length);
   for (const r of it?.data || []) {
