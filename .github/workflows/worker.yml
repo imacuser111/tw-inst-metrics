@@ -20,12 +20,28 @@ jobs:
           TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           if [ -z "$TOKEN" ]; then echo "還沒設定 CLOUDFLARE_API_TOKEN,先跳過部署"; echo "ok=false" >> "$GITHUB_OUTPUT"; else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@v4
+        if: steps.chk.outputs.ok == 'true'
+        with:
+          node-version: 22
       - id: wr
         if: steps.chk.outputs.ok == 'true'
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          workingDirectory: worker
+        env:
+          RAW: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        working-directory: worker
+        run: |
+          # 去掉貼上時可能多出的空白、換行或 "Bearer " 前綴
+          TOKEN=$(printf '%s' "$RAW" | tr -d '[:space:]' | sed 's/^Bearer//')
+          echo "權杖長度:${#TOKEN}"
+          echo "--- 檢查權杖"
+          curl -s -H "Authorization: Bearer $TOKEN" https://api.cloudflare.com/client/v4/user/tokens/verify | jq -c '{success, status: .result.status, errors, messages}'
+          ACC=$(curl -s -H "Authorization: Bearer $TOKEN" "https://api.cloudflare.com/client/v4/accounts?per_page=5" | jq -r '.result[0].id // empty')
+          echo "帳號 ID 長度:${#ACC}"
+          test -n "$ACC"
+          export CLOUDFLARE_API_TOKEN="$TOKEN" CLOUDFLARE_ACCOUNT_ID="$ACC"
+          npx -y wrangler@4 deploy 2>&1 | tee deploy.log
+          URL=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          echo "deployment-url=$URL" >> "$GITHUB_OUTPUT"
       - name: 記下中繼網址並測試證交所即時資料
         if: steps.chk.outputs.ok == 'true'
         env:
