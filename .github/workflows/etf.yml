@@ -13,7 +13,7 @@ concurrency:
 
 env:
   # 開源爬蟲 SheenArtem/TWActiveETFCrawler(MIT 授權),固定在這個版本,不會自己跟著變
-  CRAWLER_REF: main
+  CRAWLER_REF: 91f6da43a46979cd47cbf31a8aeea3f310c752db
 
 jobs:
   # 第一段:只用唯讀權限、不帶任何密鑰跑別人的程式,結果用 artifact 交出來

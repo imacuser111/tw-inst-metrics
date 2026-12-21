@@ -74,6 +74,8 @@ svg.sp{width:100%;height:40px;display:block}
 /* 法人淨買賣占比、法人參與率的分級顏色 */
 .n5{color:#ff5b5b}.n3{color:#ff9a3c}.n1{color:#f3d04a}.n0{color:#9aa0a8}.nm1{color:#86d9a8}.nm5{color:#33c27a}
 .p5{color:#ff7a1a}.p4{color:#ffa040}.p3{color:#ffc27a}.p2{color:#e6d3a8}.p1{color:#9aa0a8}
+.e1{color:#ffa040}.e0{color:#9aa0a8}.em1{color:#5aa9ff}
+.nx{display:flex;flex-direction:column;align-items:center;gap:2px}.nx hr{width:80%;border:0;border-top:1px solid var(--line);margin:2px 0}
 .pr{display:inline-flex;align-items:center;gap:6px;font-size:18px;font-variant-numeric:tabular-nums}
 .info{display:inline-grid;place-items:center;width:18px;height:18px;border:1px solid currentColor;border-radius:50%;font-size:12px;font-style:normal;margin-inline-end:4px;cursor:help;vertical-align:1px}
 dialog#infoDlg{background:#2a2c30;color:var(--ink);border:0;border-radius:20px;padding:22px 20px 18px;max-width:min(92vw,420px);line-height:1.7}
@@ -237,6 +239,8 @@ function groupStats(name,members){
  const r={name,n:members.length,dates,idx,vols,chg:idx.length>1?(idx.at(-1)/idx.at(-2)-1)*100:NaN,
   net:vol?(b-sl)/vol*100:NaN,part:vol?(b+sl)/(vol*2)*100:NaN,lots:b-sl,
   F5:sum(l5.map(x=>buy(x)-sell(x)))/(sum(l5.map(x=>x.vol))||1)*100,M5:(idx.at(-1)/idx[Math.max(0,idx.length-6)]-1)*100};
+ const E=DATA&&DATA.etf&&DATA.etf[dates.at(-1)];
+ if(E&&vol){let eb=0,es=0;for(const s of members){const x=E.d[s.c];if(x){eb+=x[0];es+=x[1]}}r.etf=(eb-es)/vol*100}
  r.mood=moodOf(r.F5,r.M5);return r;
 }
 
@@ -329,12 +333,15 @@ const netCls=v=>!Number.isFinite(v)?'n0':v>=5?'n5':v>=3?'n3':v>=1?'n1':v>-1?'n0'
 const partLv=v=>!Number.isFinite(v)?1:v>=55?5:v>=45?4:v>=35?3:v>=25?2:1;
 const bars=(lv,c)=>`<svg width="22" height="16" viewBox="0 0 22 16" aria-hidden="true">${[0,1,2,3,4].map(i=>`<rect x="${i*4.5}" y="${12-i*3}" width="3" height="${4+i*3}" rx="1" fill="${i<lv?'currentColor':'#555'}"/>`).join('')}</svg>`;
 const netCell=v=>`<span class="big ${netCls(v)}">${sg(v)}%</span>`;
+const etfCls=v=>!Number.isFinite(v)?'e0':v>0.005?'e1':v<-0.005?'em1':'e0';
+const netEtfCell=(v,e)=>`<div class="nx">${netCell(v)}<hr><span class="${etfCls(e)}" title="主動式ETF淨增減">${Number.isFinite(e)?sg(e)+'%':'—'}</span></div>`;
 const partCell=v=>`<span class="pr p${partLv(v)}">${bars(partLv(v))}${fx(v)}</span>`;
 const INFO={
- net:`<h3>法人淨買賣占比</h3>= 三大法人買進占比 − 賣出占比<br>(占當天成交量)<br>正值代表法人偏買,負值代表偏賣。<table><tr><td class="n5">紅</td><td>5% 以上</td></tr><tr><td class="n3">橘</td><td>3~5%</td></tr><tr><td class="n1">黃</td><td>1~3%</td></tr><tr><td class="n0">灰</td><td>−1~1%</td></tr><tr><td class="nm1">淺綠</td><td>−5~−1%</td></tr><tr><td class="nm5">綠</td><td>−5% 以下</td></tr></table>三大法人 = 外資、投信、自營商,資料是最近一個交易日收盤後公布的。`,
+ net:`<h3>法人淨買賣占比</h3>= 三大法人買進占比 − 賣出占比<br>(占當天成交量)<br>正值代表法人偏買,負值代表偏賣。<table><tr><td class="n5">紅</td><td>5% 以上</td></tr><tr><td class="n3">橘</td><td>3~5%</td></tr><tr><td class="n1">黃</td><td>1~3%</td></tr><tr><td class="n0">灰</td><td>−1~1%</td></tr><tr><td class="nm1">淺綠</td><td>−5~−1%</td></tr><tr><td class="nm5">綠</td><td>−5% 以下</td></tr></table>三大法人 = 外資、投信、自營商,資料是最近一個交易日收盤後公布的。<h3 style="margin-top:16px">下排:主動式ETF淨增減</h3>= 主動式 ETF 加碼張數占比 − 減碼張數占比(占當天成交量)<br>用各家投信每天公布的持股,和前一個持股日相減。<table><tr><td class="e1">橘</td><td>淨買進</td></tr><tr><td class="e0">灰</td><td>持平</td></tr><tr><td class="em1">藍</td><td>淨賣出</td></tr></table>{ETF}`,
  part:`<h3>法人參與率</h3>= 三大法人買進與賣出占比的平均<br>數字越高,代表法人交易越活躍。<table><tr><td class="p5">深橘</td><td>55% 以上</td></tr><tr><td class="p4">橘</td><td>45~55%</td></tr><tr><td class="p3">淺橘</td><td>35~45%</td></tr><tr><td class="p2">米色</td><td>25~35%</td></tr><tr><td class="p1">灰</td><td>25% 以下</td></tr></table>`};
+const etfNote=()=>{const E=DATA&&DATA.etf&&DATA.etf[DATA.date];return E?`這一天有 ${E.n} 檔主動式 ETF 的持股可以比對;國泰、兆豐的網站擋自動抓取,沒有算進去。`:'這一天還沒有主動式 ETF 持股資料,投信多在傍晚公布。'};
 const infoTh=(k,l)=>`<i class="info" data-info="${k}" role="button" aria-label="說明">i</i>${l}`;
-document.addEventListener('click',e=>{const i=e.target.closest('.info');if(!i)return;e.preventDefault();e.stopPropagation();$('infoBody').innerHTML=INFO[i.dataset.info];$('infoDlg').showModal()},true);
+document.addEventListener('click',e=>{const i=e.target.closest('.info');if(!i)return;e.preventDefault();e.stopPropagation();$('infoBody').innerHTML=INFO[i.dataset.info].replace('{ETF}',etfNote());$('infoDlg').showModal()},true);
 
 /* ---------- 市場氛圍 ---------- */
 function renderMood(){
@@ -360,8 +367,8 @@ function renderInd(){
  let g=GR.filter(x=>indF==='all'||(indF==='bull'?x.mood>50:x.mood<50));
  if(indF==='bear'&&st.k==='mood'&&st.d<0)st.d=1;if(indF==='bull'&&st.k==='mood'&&st.d>0)st.d=-1;
  g=sortBy(g,st);
- $('indT').innerHTML=head('ind',[['name','產業名稱'],['chg','漲跌幅'],['mood','氣氛值'],['M5',LIVESER()?'產業即時走勢':'近期走勢'],['net',infoTh('net','法人淨買賣<br>占比(%)')],['part',infoTh('part','法人<br>參與率(%)')]],st)+
-  `<tbody>${g.map(x=>`<tr data-g="${esc(x.name)}"><td class="nm">${esc(x.name)}<small class="flat" style="display:block;font-size:13px">${x.n} 檔</small></td><td class="big ${cls(x.chg)}">${sg(x.chg)}%</td><td class="big gold">${fx(x.mood)}</td><td style="width:20%">${spark(x.live?[0,...x.live.filter(v=>v!=null)]:x.idx)}</td><td>${netCell(x.net)}</td><td>${partCell(x.part)}</td></tr>`).join('')||'<tr><td colspan="6" class="note">沒有符合的產業。</td></tr>'}</tbody>`;
+ $('indT').innerHTML=head('ind',[['name','產業名稱'],['chg','漲跌幅'],['mood','氣氛值'],['M5',LIVESER()?'產業即時走勢':'近期走勢'],['net',infoTh('net','法人淨買賣占比(%)<br>主動式ETF淨增減(%)')],['part',infoTh('part','法人<br>參與率(%)')]],st)+
+  `<tbody>${g.map(x=>`<tr data-g="${esc(x.name)}"><td class="nm">${esc(x.name)}<small class="flat" style="display:block;font-size:13px">${x.n} 檔</small></td><td class="big ${cls(x.chg)}">${sg(x.chg)}%</td><td class="big gold">${fx(x.mood)}</td><td style="width:20%">${spark(x.live?[0,...x.live.filter(v=>v!=null)]:x.idx)}</td><td>${netEtfCell(x.net,x.etf)}</td><td>${partCell(x.part)}</td></tr>`).join('')||'<tr><td colspan="6" class="note">沒有符合的產業。</td></tr>'}</tbody>`;
 }
 bindSort('indT','ind',renderInd);
 $('indT').addEventListener('click',e=>{const tr=e.target.closest('tr[data-g]');if(tr)openInd(tr.dataset.g)});
@@ -557,7 +564,7 @@ async function boot(){
   const last={};for(const s of stocks){const t=s.d.at(-1).t;if(!last[s.m]||t>last[s.m])last[s.m]=t}
   stocks=stocks.filter(s=>s.d.at(-1).t===last[s.m]&&s.d.at(-1).vol>0);
   if(!stocks.length)throw Error('資料是空的');
-  load({date:j.date,status:j.status,sect:j.sect,stocks});
+  load({date:j.date,status:j.status,sect:j.sect,etf:j.etf||{},stocks});
  }catch(e){const d=demo();d.why=(e instanceof TypeError||!e.message?'讀不到真實資料。':e.message)+'下面先顯示範例資料。';load(d)}
  route();
  if(!DATA.demo){try{const r=await fetch('live.json',{cache:'no-cache'});if(r.ok)LIVEURL=(await r.json()).url||''}catch(e){}

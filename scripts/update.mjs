@@ -129,6 +129,8 @@ async function build(meta, have) {
   await writeJSON(new URL("../public/meta.json", import.meta.url), { date: days.at(-1)?.[0] || "", codes: meta2 });
   const sect = days.slice(-2).map(([d, v]) => ({ date: d, ...(v.sect || {}) }));
   const out = { date: days.at(-1)?.[0] || "", days: days.map(([d]) => d), sect, status: Object.fromEntries(dates.map((d) => [d, have[d]])), built: new Date().toISOString(), stocks };
+  // 主動式 ETF 持股增減(由 etf.yml 的開源爬蟲產生),沒有就略過
+  out.etf = await readJSON(new URL("etf.json", DATA), {});
   await mkdir(new URL(".", OUT), { recursive: true });
   await writeJSON(OUT, out);
   console.log(`data.json:${stocks.length} 檔,${days.length} 個交易日,最新 ${out.date};個股歷史 ${hist.length} 天`);
