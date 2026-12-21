@@ -140,18 +140,22 @@ export function parseTpex(quotes, insti) {
   }
   return out;
 }
+// 櫃買網站有時很慢,失敗就等一下再試一次
+async function getJSON2(url, ms) {
+  try { return await getJSON(url, ms); } catch { await sleep(5000); return getJSON(url, ms); }
+}
 export async function fetchTpex(ymd) {
   const d = ymd.replace(/-/g, "/");
-  const quotes = await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=${d}&response=json`, 30000);
+  const quotes = await getJSON2(`https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=${d}&response=json`, 30000);
   await sleep(800);
-  const insti = await getJSON(`https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&date=${d}&response=json`, 30000);
+  const insti = await getJSON2(`https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&date=${d}&response=json`, 30000);
   const stocks = parseTpex(quotes, insti);
   let sect = {};
   try {
     await sleep(800);
-    const inx = await getJSON(`https://www.tpex.org.tw/www/zh-tw/indexInfo/sectinx?date=${d}&response=json`, 30000);
+    const inx = await getJSON2(`https://www.tpex.org.tw/www/zh-tw/indexInfo/sectinx?date=${d}&response=json`, 30000);
     await sleep(800);
-    sect = parseTpexSect(inx, await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/sectRatio?date=${d}&response=json`, 30000));
+    sect = parseTpexSect(inx, await getJSON2(`https://www.tpex.org.tw/www/zh-tw/afterTrading/sectRatio?date=${d}&response=json`, 30000));
   } catch (e) { console.log("tpex sect", e.message); }
   return stocks && { stocks, sect };
 }
