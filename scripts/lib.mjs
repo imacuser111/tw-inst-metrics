@@ -13,7 +13,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export function tpeNow() { return new Date(Date.now() + 8 * 3600e3); }
 export const iso = (d) => d.toISOString().slice(0, 10);
 
-async function getJSON(url, ms = 12000) {
+async function getJSON(url, ms = 20000) {
   const t0 = Date.now();
   try {
     const r = await fetch(url, { headers: HEAD, signal: AbortSignal.timeout(ms) });
@@ -142,16 +142,16 @@ export function parseTpex(quotes, insti) {
 }
 export async function fetchTpex(ymd) {
   const d = ymd.replace(/-/g, "/");
-  const quotes = await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=${d}&response=json`, 8000);
+  const quotes = await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=${d}&response=json`, 30000);
   await sleep(800);
-  const insti = await getJSON(`https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&date=${d}&response=json`, 8000);
+  const insti = await getJSON(`https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&date=${d}&response=json`, 30000);
   const stocks = parseTpex(quotes, insti);
   let sect = {};
   try {
     await sleep(800);
-    const inx = await getJSON(`https://www.tpex.org.tw/www/zh-tw/indexInfo/sectinx?date=${d}&response=json`, 6000);
+    const inx = await getJSON(`https://www.tpex.org.tw/www/zh-tw/indexInfo/sectinx?date=${d}&response=json`, 30000);
     await sleep(800);
-    sect = parseTpexSect(inx, await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/sectRatio?date=${d}&response=json`, 6000));
+    sect = parseTpexSect(inx, await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/sectRatio?date=${d}&response=json`, 30000));
   } catch (e) { console.log("tpex sect", e.message); }
   return stocks && { stocks, sect };
 }
