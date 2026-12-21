@@ -83,7 +83,8 @@ async function snapshot(env, force = false) {
   }
   const prev = await env.LIVE.get("live", "json");
   const series = prev && prev.date === date ? prev.series : { t: [], pct: {}, vol: {} };
-  if (series.t.at(-1) !== t) {
+  // 只有盤中(09:00~13:35)才記走勢點,手動試跑或收盤後只更新報價
+  if (t >= 900 && t <= 1335 && series.t.at(-1) !== t) {
     series.t.push(t);
     for (const [k, [s, w]] of Object.entries(agg)) {
       (series.pct[k] ??= []).push(w ? Math.round((s / w) * 1e4) / 100 : null);

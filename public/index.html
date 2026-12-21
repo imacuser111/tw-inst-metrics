@@ -69,6 +69,8 @@ svg.sp{width:100%;height:40px;display:block}
 .kpi small{color:var(--mut);font-size:13px}
 .chart{width:100%;display:block;background:var(--row);border-radius:12px;border:1px solid var(--line)}
 .scroll{overflow-x:auto}
+/* 包在可橫向捲動的框裡時,表頭不能黏在畫面上方,不然會被推到資料列中間 */
+.scroll .tbl th{position:static}
 details{background:var(--row);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:12px 0}
 summary{cursor:pointer;min-height:32px;font-weight:500}
 details p,details li{font-size:14px;color:#c9cdd3}
@@ -229,6 +231,8 @@ function groupStats(name,members){
 
 /* ---------- 盤中即時(Cloudflare 中繼) ---------- */
 let LIVEURL='',LIVE=null,LIVEON=false;
+// 盤中走勢至少要有 2 個時間點才畫,不然只會是一條從 0 拉到現在的直線
+const LIVESER=()=>LIVEON&&(LIVE.series?.t?.length||0)>=2;
 const tpeNow=()=>new Date(Date.now()+8*3600e3);
 const tpeDate=()=>tpeNow().toISOString().slice(0,10);
 const tpeHM=()=>{const d=tpeNow();return d.getUTCHours()*100+d.getUTCMinutes()};
@@ -257,7 +261,7 @@ function liveGroup(g,key){
  const pc=LIVEON&&LIVE.series?.pct?.[key];
  if(!pc||!pc.length||pc.at(-1)==null)return g;
  const chg=pc.at(-1),base=g.idx[Math.max(0,g.idx.length-5)];
- const r={...g,chg,M5:(g.idx.at(-1)*(1+chg/100)/base-1)*100,live:pc,liveVol:LIVE.series.vol?.[key]||[]};
+ const r={...g,chg,M5:(g.idx.at(-1)*(1+chg/100)/base-1)*100,live:LIVESER()?pc:null,liveVol:LIVE.series.vol?.[key]||[]};
  r.mood=moodOf(r.F5,r.M5);return r;
 }
 function computeAll(){
@@ -332,7 +336,7 @@ function renderInd(){
  let g=GR.filter(x=>indF==='all'||(indF==='bull'?x.mood>50:x.mood<50));
  if(indF==='bear'&&st.k==='mood'&&st.d<0)st.d=1;if(indF==='bull'&&st.k==='mood'&&st.d>0)st.d=-1;
  g=sortBy(g,st);
- $('indT').innerHTML=head('ind',[['name','產業名稱'],['chg','漲跌幅'],['mood','氣氛值'],['M5',LIVEON?'產業即時走勢':'近期走勢'],['net','法人淨買賣']],st)+
+ $('indT').innerHTML=head('ind',[['name','產業名稱'],['chg','漲跌幅'],['mood','氣氛值'],['M5',LIVESER()?'產業即時走勢':'近期走勢'],['net','法人淨買賣']],st)+
   `<tbody>${g.map(x=>`<tr data-g="${esc(x.name)}"><td class="nm">${esc(x.name)}<small class="flat" style="display:block;font-size:13px">${x.n} 檔</small></td><td class="big ${cls(x.chg)}">${sg(x.chg)}%</td><td class="big gold">${fx(x.mood)}</td><td style="width:26%">${spark(x.live?[0,...x.live.filter(v=>v!=null)]:x.idx)}</td><td><span class="${cls(x.net)}">${sg(x.net)}%</span><small class="flat" style="display:block;font-size:13px">參與 ${fx(x.part,1)}%</small></td></tr>`).join('')||'<tr><td colspan="5" class="note">沒有符合的產業。</td></tr>'}</tbody>`;
 }
 bindSort('indT','ind',renderInd);
@@ -403,7 +407,7 @@ async function hist(code){
  if(!h){const s=BYS(code);h=s?s.d.map(x=>[x.t,x.o??x.close,x.h??x.close,x.l??x.close,x.close,x.vol,x.fb-x.fs,x.tb-x.ts,x.db-x.ds]):[]}
  HIST.set(code,h);return h;
 }
-function openStock(code){curStock=code;if(LIVEURL&&stockTab==='trend')stockTab='now';location.hash='stock';showStock(code)}
+function openStock(code){curStock=code;if(LIVEURL&&inSession()&&stockTab==='trend')stockTab='now';location.hash='stock';showStock(code)}
 function findStock(q){q=q.trim();const c=q.split(/\s+/)[0];return DATA.stocks.find(s=>s.c===c)||DATA.stocks.find(s=>s.n===q)||DATA.stocks.find(s=>s.n.includes(q)||s.c.startsWith(q))}
 $('sForm').addEventListener('submit',e=>{e.preventDefault();const s=findStock($('sInput').value);if(s){curStock=s.c;showStock(s.c)}else $('sOut').innerHTML='<p class="note">找不到這檔股票。</p>'});
 async function showStock(code){
@@ -415,13 +419,13 @@ async function showStock(code){
  <div class="kpi"><div>法人淨買賣比</div><b class="${cls(s.net)}">${sg(s.net)}%</b><small>5日 ${sg(s.F5)}%</small></div>
  <div class="kpi"><div>法人參與率</div><b>${fx(s.part,1)}%</b><small>買賣超 ${sg(s.lots,0)} 張</small></div></div>
  ${s.live?`<p class="note" id="liveNote">盤中即時報價(約 5 秒延遲),法人數字為前一交易日。</p>`:''}
- <div class="tabs" id="sTabs">${LIVEURL?'<button data-t="now">即時</button>':''}<button data-t="trend">日K</button><button data-t="inst">法人</button><button data-t="peer">同產業</button></div>
+ <div class="tabs" id="sTabs">${LIVEURL&&inSession()?'<button data-t="now">即時</button>':''}<button data-t="trend">日K</button><button data-t="inst">法人</button><button data-t="peer">同產業</button></div>
  <div id="sTab"></div>`;
  renderStockTab();
 }
 async function renderStockTab(){
  const code=curStock,s=BYC[code];if(!s)return;
- if(stockTab==='now'&&!LIVEURL)stockTab='trend';
+ if(stockTab==='now'&&!(LIVEURL&&inSession()))stockTab='trend';
  for(const b of $('sTabs').children)b.classList.toggle('on',b.dataset.t===stockTab);
  const box=$('sTab');
  if(stockTab==='now'){
@@ -516,7 +520,7 @@ function route(){
 addEventListener('hashchange',route);
 document.addEventListener('click',e=>{const b=e.target.closest('[data-back]');if(b)location.hash=b.dataset.back});
 const hh=()=>document.documentElement.style.setProperty('--hh',document.querySelector('header').offsetHeight+'px');
-addEventListener('resize',hh);
+addEventListener('resize',hh);hh();
 
 async function boot(){
  try{
