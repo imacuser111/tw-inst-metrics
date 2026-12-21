@@ -1,9 +1,6 @@
-// 抓證交所、櫃買每日公開資料,存在 Netlify Blobs,組成網頁要的格式。
-import { getStore } from "@netlify/blobs";
+// 抓證交所、櫃買每日公開資料並解析。
 
 const HEAD = { "User-Agent": "Mozilla/5.0 (tw-inst-metrics)", Accept: "application/json,text/html;q=0.9,*/*;q=0.8" };
-const KEEP_DAYS = 20; // 網頁用的交易日數
-const store = () => getStore({ name: "twdata", consistency: "strong" });
 
 export const num = (s) => {
   if (s == null) return 0;
@@ -14,12 +11,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 台北時間
 export function tpeNow() { return new Date(Date.now() + 8 * 3600e3); }
-const iso = (d) => d.toISOString().slice(0, 10);
+export const iso = (d) => d.toISOString().slice(0, 10);
 
-let DEADLINE = Infinity; // 每一步的截止時間,避免排程函式超過 30 秒
 async function getJSON(url, ms = 12000) {
   const t0 = Date.now();
-  ms = Math.max(1000, Math.min(ms, DEADLINE - t0));
   try {
     const r = await fetch(url, { headers: HEAD, signal: AbortSignal.timeout(ms) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -104,7 +99,7 @@ export function parseTwse(quotes, t86) {
   }
   return out;
 }
-async function fetchTwse(ymd) {
+export async function fetchTwse(ymd) {
   const d = ymd.replace(/-/g, "");
   const quotes = await getJSON(`https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date=${d}&type=ALLBUT0999&response=json`);
   if (quotes.stat && quotes.stat !== "OK") return null;
@@ -145,7 +140,7 @@ export function parseTpex(quotes, insti) {
   }
   return out;
 }
-async function fetchTpex(ymd) {
+export async function fetchTpex(ymd) {
   const d = ymd.replace(/-/g, "/");
   const quotes = await getJSON(`https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=${d}&response=json`, 8000);
   await sleep(800);
@@ -173,7 +168,7 @@ export function parseIsin(html, mkt) {
   }
   return out;
 }
-async function fetchIndustry() {
+export async function fetchIndustry() {
   const res = {};
   for (const [mode, mkt] of [[2, "上市"], [4, "上櫃"]]) {
     const r = await fetch(`https://isin.twse.com.tw/isin/C_public.jsp?strMode=${mode}`, { headers: HEAD, signal: AbortSignal.timeout(25000) });
@@ -185,93 +180,3 @@ async function fetchIndustry() {
   return res;
 }
 
-/* ---------- 一步更新:每次只做一件事,避免超過函式時間 ---------- */
-function wantedDates() {
-  const now = tpeNow(), out = [];
-  const after = now.getUTCHours() * 60 + now.getUTCMinutes() >= 17 * 60; // 17:00 後才抓當天
-  for (let i = after ? 0 : 1; out.length < 40 && i < 60; i++) {
-    const d = new Date(now.getTime() - i * 864e5), w = d.getUTCDay();
-    if (w > 0 && w < 6) out.push(iso(d));
-  }
-  return out; // 新到舊
-}
-
-export async function step(log = console.log) {
-  DEADLINE = Date.now() + 22000;
-  const s = store();
-  const meta = await s.get("meta", { type: "json" });
-  if (!meta || Date.now() - meta.updated > 7 * 864e5) {
-    const map = await fetchIndustry();
-    await s.setJSON("meta", { updated: Date.now(), map });
-    log(`industry ${Object.keys(map).length}`);
-    return { did: "industry", more: true };
-  }
-  const have = await s.get("days", { type: "json" }) || {}; // date -> "ok" | "closed" | "partial"
-  let trading = 0, target = null;
-  for (const d of wantedDates()) {
-    if (trading >= KEEP_DAYS + 1) break;
-    const st = have[d];
-    if (st === "ok") { trading++; continue; }
-    if (st === "closed") continue;
-    if (st && st.startsWith("partial") && Number(st.split(":")[1]) >= 3) { trading++; continue; }
-    target = d; break;
-  }
-  if (!target) { log("up to date"); return { did: "none", more: false }; }
-
-  let tpErr = "";
-  const [twr, tpr] = await Promise.all([
-    fetchTwse(target),
-    fetchTpex(target).catch((e) => { tpErr = String(e.message || e); return null; }),
-  ]);
-  if (!twr) { have[target] = "closed"; await s.setJSON("days", have); log(`${target} closed`); return { did: target, more: true }; }
-  const tw = twr.stocks, tp = tpr?.stocks || null;
-  await s.setJSON(`day/${target}`, { tw, tp: tp || {}, sect: { 上市: twr.sect, 上櫃: tpr?.sect || {} } });
-  const prev = have[target];
-  have[target] = tp ? "ok" : `partial:${prev && prev.startsWith("partial") ? Number(prev.split(":")[1]) + 1 : 1}`;
-  // 清掉太舊的
-  const keep = new Set(wantedDates());
-  for (const d of Object.keys(have)) if (!keep.has(d)) { delete have[d]; await s.delete(`day/${d}`); }
-  await s.setJSON("days", have);
-  log(`${target} twse=${Object.keys(tw).length} sect=${Object.keys(twr.sect).length} tpex=${tp ? Object.keys(tp).length + " sect=" + Object.keys(tpr.sect).length : "ERR " + tpErr}`);
-  await build();
-  return { did: target, more: true, tpexError: tpErr || undefined };
-}
-
-// 連續跑到更新完或時間用完
-export async function run(ms, log = console.log) {
-  const end = Date.now() + ms, done = [];
-  while (Date.now() < end) {
-    try {
-      const r = await step(log);
-      done.push(r.did);
-      if (!r.more) break;
-    } catch (e) { log("step error " + (e.message || e)); done.push("error: " + (e.message || e)); break; }
-    await sleep(2000);
-  }
-  return done;
-}
-
-/* ---------- 組成網頁用的資料 ---------- */
-export async function build() {
-  const s = store();
-  const meta = await s.get("meta", { type: "json" });
-  const have = await s.get("days", { type: "json" }) || {};
-  const dates = Object.keys(have).filter((d) => have[d] !== "closed").sort().slice(-KEEP_DAYS);
-  const days = [];
-  for (const d of dates) { const v = await s.get(`day/${d}`, { type: "json" }); if (v) days.push([d, v]); }
-  const stocks = [];
-  for (const [code, [n, m, g]] of Object.entries(meta?.map || {})) {
-    const d = [];
-    days.forEach(([, v], i) => {
-      const r = (m === "上市" ? v.tw : v.tp)[code];
-      if (r) d.push([i, r[0], ...r.slice(1).map((x) => Math.round(x / 1000))]);
-    });
-    if (d.length >= 2) stocks.push([code, n, m, g, d]);
-  }
-  const sect = days.slice(-2).map(([d, v]) => ({ date: d, ...(v.sect || {}) }));
-  const out = { date: dates.at(-1) || "", days: days.map(([d]) => d), sect, status: Object.fromEntries(dates.map((d) => [d, have[d]])), built: new Date().toISOString(), stocks };
-  await s.set("combined", JSON.stringify(out));
-  return out;
-}
-
-export async function combined() { return store().get("combined"); }

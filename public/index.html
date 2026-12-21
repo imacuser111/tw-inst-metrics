@@ -443,8 +443,8 @@ addEventListener('resize',hh);
 
 async function boot(){
  try{
-  const r=await fetch('/api/data');
-  if(!r.ok)throw Error(r.status===503?'真實資料正在第一次下載,過幾分鐘再重新整理。':'讀取資料失敗('+r.status+')');
+  const r=await fetch('data.json',{cache:'no-cache'});
+  if(!r.ok)throw Error(r.status===404?'真實資料正在第一次下載,過幾分鐘再重新整理。':'讀取資料失敗('+r.status+')');
   const reader=r.body.getReader(),parts=[];let got=0;
   for(;;){const{done,value}=await reader.read();if(done)break;parts.push(value);got+=value.length;$('demoNote').textContent=`載入證交所、櫃買資料中… ${(got/1048576).toFixed(1)} MB`}
   const j=JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()));
