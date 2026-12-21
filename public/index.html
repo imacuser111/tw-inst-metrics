@@ -188,8 +188,8 @@ textarea{width:100%;min-height:120px;background:#1c1e22;color:var(--ink);border:
   <ul>
    <li><b>法人淨買賣比(%)</b>=(外資+投信+自營商 買進張數 − 賣出張數)÷ 當日成交張數 × 100。正值代表法人站在買方。</li>
    <li><b>法人參與率(%)</b>= 法人(買進+賣出)張數 ÷(當日成交張數 × 2)× 100。代表當天成交有多少是法人在做。</li>
-   <li><b>氣氛值(自訂指標,0~100,50 為中性)</b>= 50 + 法人權重 × tanh(近 5 日法人淨買賣比 ÷ 5) + 動能權重 × tanh(近 5 日漲跌幅% ÷ 8),再限制在 0~100。這是我們自己定義的分數,不是任何 App 的公式。</li>
-   <li>產業的值:成交張數與法人張數先加總再算比率;產業漲跌幅用成交金額加權。</li>
+   <li><b>氣氛值(自訂指標,0~100,50 為中性)</b>= 50 + 法人權重 × tanh(近 5 日法人淨買賣比 ÷ 12) + 動能權重 × tanh(近 5 日漲跌幅% ÷ 6),再限制在 0~100。這是我們自己定義的分數,不是任何 App 的公式。除以 12 和 6 是依 2026 年 11~12 月的真實資料抓的刻度,讓大部分股票落在 20~80 分之間。</li>
+   <li>產業的值:成交張數與法人張數先加總再算比率;產業漲跌幅用「前一日收盤價 × 平均成交量」加權。</li>
   </ul>
   <div class="sl"><label for="wF">法人權重</label><input type="range" id="wF" min="0" max="50" step="1" value="25"><output id="wFo">25</output></div>
   <div class="sl"><label for="wM">動能權重</label><input type="range" id="wM" min="0" max="50" step="1" value="25"><output id="wMo">25</output></div>
@@ -245,7 +245,7 @@ function demo(){
 const W={F:25,M:25};
 try{const w=JSON.parse(localStorage.getItem('twinst-w')||'{}');if(w.F>=0)W.F=w.F;if(w.M>=0)W.M=w.M}catch(e){}
 const buy=x=>x.fb+x.tb+x.db,sell=x=>x.fs+x.ts+x.ds;
-function moodOf(F5,M5){return Math.max(0,Math.min(100,50+W.F*Math.tanh(F5/5)+W.M*Math.tanh(M5/8)))}
+function moodOf(F5,M5){return Math.max(0,Math.min(100,50+W.F*Math.tanh(F5/12)+W.M*Math.tanh(M5/6)))}
 function stockStats(s){
  const d=s.d,L=d.at(-1),P=d.at(-2),l5=d.slice(-5),b6=d.at(-6)||d[0];
  const net=buy(L)-sell(L);
@@ -259,15 +259,19 @@ function stockStats(s){
  r.mood=moodOf(r.F5,r.M5);return r;
 }
 function groupStats(name,members){
- const n=Math.min(...members.map(s=>s.d.length));
+ // 依日期對齊:有缺資料的股票只算它有的日子
+ const maps=members.map(s=>new Map(s.d.map(x=>[x.t,x])));
+ const dates=[...new Set(members.flatMap(s=>s.d.map(x=>x.t)))].sort().slice(-20);
+ // 權重=前一日收盤價×該股平均成交量,避免當天爆量的股票權重過大
+ const av=members.map(s=>sum(s.d.map(x=>x.vol))/s.d.length);
  const idx=[100];
- for(let i=1;i<n;i++){let wsum=0,rs=0;for(const s of members){const a=s.d.at(i-n),b=s.d.at(i-n-1),w=a.close*a.vol;wsum+=w;rs+=w*(a.close/b.close-1)}idx.push(idx.at(-1)*(1+(wsum?rs/wsum:0)))}
- const day=k=>members.map(s=>s.d.at(k));
- const k5=Math.min(5,n),L=day(-1),l5=Array.from({length:k5},(_,i)=>day(i-k5)).flat();
+ for(let i=1;i<dates.length;i++){let wsum=0,rs=0;maps.forEach((m,j)=>{const a=m.get(dates[i]),b=m.get(dates[i-1]);if(!a||!b)return;const w=b.close*av[j];wsum+=w;rs+=w*(a.close/b.close-1)});idx.push(idx.at(-1)*(1+(wsum?rs/wsum:0)))}
+ const day=t=>maps.map(m=>m.get(t)).filter(Boolean);
+ const L=day(dates.at(-1)),l5=dates.slice(-5).flatMap(day);
  const vol=sum(L.map(x=>x.vol)),b=sum(L.map(buy)),sl=sum(L.map(sell));
- const r={name,n:members.length,idx,chg:(idx.at(-1)/idx.at(-2)-1)*100,chg20:(idx.at(-1)/idx[0]-1)*100,
-  net:(b-sl)/vol*100,part:(b+sl)/(vol*2)*100,lots:b-sl,
-  F5:sum(l5.map(x=>buy(x)-sell(x)))/sum(l5.map(x=>x.vol))*100,
+ const r={name,n:members.length,idx,chg:idx.length>1?(idx.at(-1)/idx.at(-2)-1)*100:NaN,chg20:(idx.at(-1)/idx[0]-1)*100,
+  net:vol?(b-sl)/vol*100:NaN,part:vol?(b+sl)/(vol*2)*100:NaN,lots:b-sl,
+  F5:sum(l5.map(x=>buy(x)-sell(x)))/(sum(l5.map(x=>x.vol))||1)*100,
   M5:(idx.at(-1)/idx[Math.max(0,idx.length-6)]-1)*100};
  r.mood=moodOf(r.F5,r.M5);return r;
 }
