@@ -42,7 +42,7 @@ async function mis(list) {
   const r = await fetch(url, { headers: UA });
   if (!r.ok) throw new Error("MIS HTTP " + r.status);
   const j = await r.json();
-  return j.msgArray || [];
+  return (j.msgArray || []).filter((m) => m && m.c);
 }
 
 async function snapshot(env, force = false) {
