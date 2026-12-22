@@ -447,13 +447,15 @@ async function hist(code){
 function openStock(code){curStock=code;if(LIVEURL&&inSession()&&stockTab==='trend')stockTab='now';location.hash='stock';showStock(code)}
 function findStock(q){q=q.trim();const c=q.split(/\s+/)[0];return DATA.stocks.find(s=>s.c===c)||DATA.stocks.find(s=>s.n===q)||DATA.stocks.find(s=>s.n.includes(q)||s.c.startsWith(q))}
 $('sForm').addEventListener('submit',e=>{e.preventDefault();const s=findStock($('sInput').value);if(s){curStock=s.c;showStock(s.c)}else $('sOut').innerHTML='<p class="note">找不到這檔股票。</p>'});
+const pxLine=s=>`<span class="pxl ${cls(s.chg)}">${pxFmt(s.close)}</span><span class="${cls(s.chg)}">${sg(s.chgAbs,s.close>=100?1:2)} (${sg(s.chg)}%)</span>${s.lu?'<span class="px lu">漲停</span>':s.ld?'<span class="px ld">跌停</span>':''}<span class="flat">成交 ${fmtN(s.vol)} 張 ${vrBadge(s.vr)}</span>`;
+const moodKpi=s=>`<div>氣氛值</div><b class="gold">${fx(s.mood,1)}</b><small>${moodTag(s.mood)}</small>`;
 async function showStock(code){
  if(LIVEURL&&inSession()&&code!==qCode){qCode=code;setTimeout(pollQuote,0)}
  const s=BYC[code],raw=BYS(code);if(!s||!raw){$('sOut').innerHTML='<p class="note">找不到這檔股票。</p>';return}
  $('sInput').value=`${raw.c} ${raw.n}`;
  $('sOut').innerHTML=`<div class="sh"><h2>${esc(s.name)}</h2><span class="flat">${esc(s.code)}・${esc(s.mkt)}・<a href="#ind" data-goind="${esc(s.g)}">${esc(s.g)}</a></span></div>
- <div class="sh"><span class="pxl ${cls(s.chg)}">${pxFmt(s.close)}</span><span class="${cls(s.chg)}">${sg(s.chgAbs,s.close>=100?1:2)} (${sg(s.chg)}%)</span>${s.lu?'<span class="px lu">漲停</span>':s.ld?'<span class="px ld">跌停</span>':''}<span class="flat">成交 ${fmtN(s.vol)} 張 ${vrBadge(s.vr)}</span></div>
- <div class="kpis"><div class="kpi"><div>氣氛值</div><b class="gold">${fx(s.mood,1)}</b><small>${moodTag(s.mood)}</small></div>
+ <div class="sh" id="sPx">${pxLine(s)}</div>
+ <div class="kpis"><div class="kpi" id="sMood">${moodKpi(s)}</div>
  <div class="kpi"><div>法人淨買賣比</div><b class="${cls(s.net)}">${sg(s.net)}%</b><small>5日 ${sg(s.F5)}%</small></div>
  <div class="kpi"><div>法人參與率</div><b>${fx(s.part,1)}%</b><small>買賣超 ${sg(s.lots,0)} 張</small></div></div>
  ${LIVEURL&&inSession()?`<p class="note" id="liveNote">盤中即時報價(約 5 秒延遲),法人數字為前一交易日。</p>`:''}
@@ -508,8 +510,9 @@ async function pollQuote(){
   if(q){QSRC=q.src||'';const ln=$('liveNote');if(ln)ln.textContent=QSRC==='fugle'?'盤中即時報價(富果,每 5 秒更新,只有你看得到),法人數字為前一交易日。':'盤中即時報價(證交所),法人數字為前一交易日。'}
   if(q&&q.p>0&&q.y>0&&q.d===tpeDate().replaceAll('-',''))LQ[code]=[q.p,q.y,q.v,q.o||q.p,q.h||q.p,q.l||q.p];
   if(q&&q.p>0&&code===curStock){const a=TICKS.get(code)||[];if(!a.length||a.at(-1)[0]!==q.time||a.at(-1)[1]!==q.p)a.push([q.time,q.p,q.v]);TICKS.set(code,a.slice(-1500));
-   const s=BYC[code];if(s){Object.assign(s,{close:q.p,prev:q.y,chgAbs:q.p-q.y,chg:(q.p/q.y-1)*100,vol:q.v,lu:q.p>=limitPx(q.y,1)-1e-9,ld:q.p<=limitPx(q.y,-1)+1e-9})
-    const px=document.querySelector('#sOut .pxl');if(px){px.textContent=pxFmt(q.p);px.className='pxl '+cls(s.chg);px.nextElementSibling.textContent=`${sg(s.chgAbs,q.p>=100?1:2)} (${sg(s.chg)}%)`;px.nextElementSibling.className=cls(s.chg)}}
+   const s=BYC[code],raw=BYS(code);if(s){Object.assign(s,LQ[code]&&raw?liveStats(raw):{close:q.p,prev:q.y,chgAbs:q.p-q.y,chg:(q.p/q.y-1)*100,vol:q.v,lu:q.p>=limitPx(q.y,1)-1e-9,ld:q.p<=limitPx(q.y,-1)+1e-9})
+    // 價格、漲跌停、成交量、量比、氣氛值一起換,不只換價格
+    const px=$('sPx');if(px)px.innerHTML=pxLine(s);const mk=$('sMood');if(mk)mk.innerHTML=moodKpi(s)}
    if(stockTab==='now')drawNow();}
  }catch(e){const n=$('nNote');if(n)n.textContent='即時報價暫時讀不到,稍後會再試。'}
  qBusy=false;
