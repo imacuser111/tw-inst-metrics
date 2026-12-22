@@ -148,7 +148,8 @@ export default {
         if (!want.length) return json({ error: "c 參數要放股票代號" }, {});
         const out = {};
         // 有富果金鑰就先問富果(每分鐘 60 次的免費額度,快取 5 秒),拿不到的再問證交所
-        if (env.FUGLE_KEY) {
+        // 富果規範禁止轉發行情:只有帶著私人通行碼(ACCESS_CODE)的請求才用富果,公開頁面一律用證交所
+        if (env.FUGLE_KEY && env.ACCESS_CODE && url.searchParams.get("k") === env.ACCESS_CODE) {
           const rs = await Promise.allSettled(want.map((c) => fugle(env.FUGLE_KEY, c)));
           rs.forEach((r, i) => { if (r.status === "fulfilled" && r.value) out[want[i]] = r.value; });
         }
@@ -160,8 +161,9 @@ export default {
           const ms = await mis(rest.flatMap((c) => (mk[c] ? [`${mk[c]}_${c}.tw`] : [`tse_${c}.tw`, `otc_${c}.tw`])));
           for (const m of ms) out[m.c] = { p: price(m), y: num(m.y), v: Math.round(parseFloat(m.v) || 0), o: num(m.o), h: num(m.h), l: num(m.l), tv: Math.round(parseFloat(m.tv) || 0), time: m.t || "", d: m.d || "", src: "twse" };
         }
-        const res = json({ at: new Date().toISOString(), q: out }, { "cache-control": "public, max-age=5" });
-        ctx.waitUntil(cache.put(key, res.clone()));
+        const priv = Object.values(out).some((q) => q.src === "fugle");
+        const res = json({ at: new Date().toISOString(), q: out }, { "cache-control": priv ? "private, no-store" : "public, max-age=5" });
+        if (!priv) ctx.waitUntil(cache.put(key, res.clone()));
         return res;
       }
       if (url.pathname === "/probe") {
