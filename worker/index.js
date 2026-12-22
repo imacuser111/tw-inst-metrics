@@ -10,7 +10,8 @@ const HEAD = { "content-type": "application/json; charset=utf-8", "access-contro
 const UA = { "User-Agent": "Mozilla/5.0 (tw-inst-metrics)", Referer: "https://mis.twse.com.tw/stock/index.jsp", Accept: "application/json" };
 const BATCH = 100;
 const GAP = 1500;    // 每次向證交所要資料之間停 1.5 秒,太密會被擋(回傳空白)
-const MIN_LOTS = 100; // 只抓平均每天成交 100 張以上的股票,約 1270 檔
+const MIN_LOTS = 100;
+const TOP = 300; // 只抓平均每天成交 100 張以上的股票,約 1270 檔
 // ponytail: 冷門股不抓盤中價,清單和產業走勢都以成交量大的為主;要全抓得換付費方案或拉長間隔
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -64,7 +65,8 @@ async function snapshot(env, force = false) {
 
 async function snap(env, t, date) {
   const meta = await getMeta(env);
-  const codes = meta.codes.filter((c) => !(c[4] < MIN_LOTS)); // [代號, tse|otc, 產業, 權重, 平均張數]
+  // 證交所對雲端來的請求很慢,先只抓成交值最大的 TOP 檔,一輪約 3 次請求
+  const codes = meta.codes.filter((c) => !(c[4] < MIN_LOTS)).sort((a, b) => b[3] - a[3]).slice(0, TOP); // [代號, tse|otc, 產業, 權重, 平均張數]
   const got = {};
   let fail = 0, lastErr = "";
   for (let i = 0; i < codes.length; i += BATCH) {
