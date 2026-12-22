@@ -501,8 +501,8 @@ let QSRC='';
 async function pollQuote(){
  clearTimeout(qTimer);const code=curStock;
  if(!LIVEURL||!code||location.hash!=='#stock')return;
- try{const r=await fetch(`${LIVEURL}/quote?c=${encodeURIComponent(code)}`);const j=await r.json();const q=j.q?.[code];
-  if(q)QSRC=q.src||'';
+ try{const r=await fetch(`${LIVEURL}/quote?c=${encodeURIComponent(code)}${ACODE?'&k='+encodeURIComponent(ACODE):''}`,{cache:'no-store'});const j=await r.json();const q=j.q?.[code];
+  if(q){QSRC=q.src||'';const ln=$('liveNote');if(ln)ln.textContent=QSRC==='fugle'?'盤中即時報價(富果,每 5 秒更新,只有你看得到),法人數字為前一交易日。':'盤中即時報價(證交所),法人數字為前一交易日。'}
   if(q&&q.p>0&&code===curStock){const a=TICKS.get(code)||[];if(!a.length||a.at(-1)[0]!==q.time||a.at(-1)[1]!==q.p)a.push([q.time,q.p,q.v]);TICKS.set(code,a.slice(-1500));
    const s=BYC[code];if(s){Object.assign(s,{close:q.p,prev:q.y,chgAbs:q.p-q.y,chg:(q.p/q.y-1)*100,vol:q.v,lu:q.p>=limitPx(q.y,1)-1e-9,ld:q.p<=limitPx(q.y,-1)+1e-9})
     const px=document.querySelector('#sOut .pxl');if(px){px.textContent=pxFmt(q.p);px.className='pxl '+cls(s.chg);px.nextElementSibling.textContent=`${sg(s.chgAbs,q.p>=100?1:2)} (${sg(s.chg)}%)`;px.nextElementSibling.className=cls(s.chg)}}
@@ -545,6 +545,9 @@ $('secSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!
 
 /* ---------- 路由 ---------- */
 const VIEWS=['bull','bear','industry','sector','ind','stock'];
+// 私人通行碼:開一次 網址#k=通行碼 就記在這台瀏覽器,之後個股報價改用富果(只有你看得到)
+let ACODE='';try{ACODE=localStorage.getItem('twinst-k')||''}catch(e){}
+if(location.hash.startsWith('#k=')){ACODE=decodeURIComponent(location.hash.slice(3));try{ACODE?localStorage.setItem('twinst-k',ACODE):localStorage.removeItem('twinst-k')}catch(e){}history.replaceState(null,'',location.pathname+'#bull')}
 function route(){
  let v=location.hash.slice(1);if(!VIEWS.includes(v))v='bull';
  if(v==='ind'&&!curInd)v='industry';

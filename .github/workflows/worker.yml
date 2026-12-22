@@ -47,6 +47,7 @@ jobs:
         env:
           RAW: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           FUGLE: ${{ secrets.FUGLE_API_KEY }}
+          CODE: ${{ secrets.LIVE_ACCESS_CODE }}
         working-directory: worker
         run: |
           if [ -z "$FUGLE" ]; then echo "還沒設定 FUGLE_API_KEY,個股報價繼續用證交所"; exit 0; fi
@@ -54,6 +55,7 @@ jobs:
           ACC=$(curl -s -H "Authorization: Bearer $TOKEN" "https://api.cloudflare.com/client/v4/accounts?per_page=5" | jq -r '.result[0].id // empty')
           export CLOUDFLARE_API_TOKEN="$TOKEN" CLOUDFLARE_ACCOUNT_ID="$ACC"
           printf '%s' "$FUGLE" | tr -d '[:space:]' | npx -y wrangler@4 secret put FUGLE_KEY
+          if [ -n "$CODE" ]; then printf '%s' "$CODE" | tr -d '[:space:]' | npx -y wrangler@4 secret put ACCESS_CODE; else echo "還沒設定 LIVE_ACCESS_CODE,富果報價不會給任何人"; fi
       - name: 記下中繼網址並測試證交所即時資料
         if: steps.chk.outputs.ok == 'true'
         env:
