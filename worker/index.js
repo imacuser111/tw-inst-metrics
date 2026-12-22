@@ -134,6 +134,15 @@ export default {
         ctx.waitUntil(cache.put(key, res.clone()));
         return res;
       }
+      if (url.pathname === "/probe") {
+        // 量證交所回應速度:一次查 n 檔要多久(除錯用)
+        const n = Math.min(200, Number(url.searchParams.get("n")) || 50);
+        const meta = await getMeta(env);
+        const list = meta.codes.filter((c) => !(c[4] < MIN_LOTS)).slice(0, n).map((c) => `${c[1]}_${c[0]}.tw`);
+        const t0 = Date.now();
+        try { const r = await mis(list, 0); return json({ n, got: r.length, ms: Date.now() - t0 }); }
+        catch (e) { return json({ n, err: String(e.message || e), ms: Date.now() - t0 }); }
+      }
       if (url.pathname === "/run") {
         const last = Number(await env.LIVE.get("lastRun")) || 0;
         if (Date.now() - last < 60e3) return json({ error: "60 秒內只能手動跑一次" });
