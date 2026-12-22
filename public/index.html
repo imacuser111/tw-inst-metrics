@@ -209,7 +209,7 @@ const buy=x=>x.fb+x.tb+x.db,sell=x=>x.fs+x.ts+x.ds;
 // 氣氛值:只看股價。近 2 日漲跌幅 + 平滑後的每日漲跌幅(每天 20%)− 收盤價和 5 日指數均線的差距
 // 係數由 6 檔股票、126 個日資料擬合;closes 由舊到新,最後一筆是當天
 function moodC(c){
- const n=c.length;if(n<3)return NaN;
+ const n=c.length;if(n<20)return NaN; // ponytail: 新上市不滿 20 個交易日不給分,前幾天沒漲跌幅限制會把分數算爆
  let e5=c[0],er=null;
  for(let i=1;i<n;i++){e5=c[i]/3+e5*2/3;const r=(c[i]/c[i-1]-1)*100;er=er==null?r:.2*r+.8*er}
  const ret2=(c[n-1]/c[n-3]-1)*100,bias5=(c[n-1]/e5-1)*100;
@@ -330,7 +330,7 @@ const vrBadge=v=>!Number.isFinite(v)?'—':v>=2?'<span class="badge b2">爆大�
 const pxCell=s=>`<span class="px ${s.lu?'lu':s.ld?'ld':cls(s.chg)}">${pxFmt(s.close)}</span>`;
 const nameCell=s=>`<div class="nmc">${candle(s)}<div>${esc(s.name)}<small>${esc(s.code)}</small></div></div>`;
 const head=(id,cols,st)=>`<thead><tr>${cols.map(([k,l])=>`<th data-k="${k}" class="${st.k===k?'on':''}">${l}${st.k===k?(st.d<0?' ▼':' ▲'):''}</th>`).join('')}</tr></thead>`;
-function sortBy(arr,st){const k=st.k;return[...arr].sort((a,b)=>(k==='name'?String(a.name).localeCompare(b.name,'zh-Hant'):((a[k]??-1e9)-(b[k]??-1e9)))*st.d)}
+function sortBy(arr,st){const k=st.k,f=Number.isFinite;return[...arr].sort((a,b)=>k==='name'?String(a.name).localeCompare(b.name,'zh-Hant')*st.d:!f(a[k])?(f(b[k])?1:0):!f(b[k])?-1:(a[k]-b[k])*st.d)} // 沒有數值的一律排最後
 function bindSort(tableId,key,render){$(tableId).addEventListener('click',e=>{const th=e.target.closest('th[data-k]');if(!th)return;const st=sortS[key];if(st.k===th.dataset.k)st.d*=-1;else{st.k=th.dataset.k;st.d=th.dataset.k==='name'?1:-1}render()})}
 
 
