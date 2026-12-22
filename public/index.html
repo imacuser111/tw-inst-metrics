@@ -466,7 +466,7 @@ async function renderStockTab(){
  for(const b of $('sTabs').children)b.classList.toggle('on',b.dataset.t===stockTab);
  const box=$('sTab');
  if(stockTab==='now'){
-  box.innerHTML=`<svg class="chart" id="nChart" height="200" role="img" aria-label="開啟後的即時成交價"></svg><p class="note" id="nNote">${inSession()?'開著這頁時每 10 秒更新一次成交價;線是從你打開這頁開始記錄的。':'目前不是盤中(平日 9:00~13:30),顯示最後一筆成交價。'}</p>`;
+  box.innerHTML=`<svg class="chart" id="nChart" height="200" role="img" aria-label="開啟後的即時成交價"></svg><p class="note" id="nNote">${inSession()?'開著這頁時每 5~10 秒更新一次成交價;線是從你打開這頁開始記錄的。':'目前不是盤中(平日 9:00~13:30),顯示最後一筆成交價。'}</p>`;
   drawNow();pollQuote();return;
  }
  if(stockTab==='peer'){
@@ -497,16 +497,18 @@ $('sOut').addEventListener('click',e=>{
 });
 
 const TICKS=new Map();let qTimer=0;
+let QSRC='';
 async function pollQuote(){
  clearTimeout(qTimer);const code=curStock;
  if(!LIVEURL||!code||location.hash!=='#stock')return;
  try{const r=await fetch(`${LIVEURL}/quote?c=${encodeURIComponent(code)}`);const j=await r.json();const q=j.q?.[code];
+  if(q)QSRC=q.src||'';
   if(q&&q.p>0&&code===curStock){const a=TICKS.get(code)||[];if(!a.length||a.at(-1)[0]!==q.time||a.at(-1)[1]!==q.p)a.push([q.time,q.p,q.v]);TICKS.set(code,a.slice(-1500));
    const s=BYC[code];if(s){Object.assign(s,{close:q.p,prev:q.y,chgAbs:q.p-q.y,chg:(q.p/q.y-1)*100,vol:q.v,lu:q.p>=limitPx(q.y,1)-1e-9,ld:q.p<=limitPx(q.y,-1)+1e-9})
     const px=document.querySelector('#sOut .pxl');if(px){px.textContent=pxFmt(q.p);px.className='pxl '+cls(s.chg);px.nextElementSibling.textContent=`${sg(s.chgAbs,q.p>=100?1:2)} (${sg(s.chg)}%)`;px.nextElementSibling.className=cls(s.chg)}}
    if(stockTab==='now')drawNow();}
  }catch(e){const n=$('nNote');if(n)n.textContent='即時報價暫時讀不到,稍後會再試。'}
- if(inSession())qTimer=setTimeout(pollQuote,10000);
+ if(inSession())qTimer=setTimeout(pollQuote,QSRC==='fugle'?5000:10000);
 }
 function drawNow(){
  const svg=$('nChart');if(!svg)return;const a=TICKS.get(curStock)||[],s=BYC[curStock];

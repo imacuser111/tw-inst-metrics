@@ -53,6 +53,18 @@ async function mis(list, retry = 1) {
   return (JSON.parse(txt).msgArray || []).filter((m) => m && m.c);
 }
 
+// 富果個股即時報價;成交量單位照富果回傳(個股為張)
+// ponytail: 張/股 單位沒在文件寫明,拿到金鑰後用台積電對一次
+async function fugle(key, code) {
+  const r = await fetch(`https://api.fugle.tw/marketdata/v1.0/stock/intraday/quote/${code}`, { headers: { "X-API-KEY": key } });
+  if (!r.ok) return null;
+  const q = await r.json();
+  const p = q.lastPrice ?? q.closePrice, y = q.previousClose;
+  if (!p || !y) return null;
+  const t = q.lastUpdated ? new Date(q.lastUpdated / 1000 + 8 * 3600e3).toISOString().slice(11, 19) : "";
+  return { p, y, v: q.total?.tradeVolume ?? 0, o: q.openPrice ?? p, h: q.highPrice ?? p, l: q.lowPrice ?? p, time: t, d: String(q.date || "").replaceAll("-", ""), src: "fugle" };
+}
+
 async function snapshot(env, force = false) {
   const now = tpe(), t = hhmm(now), date = ymd(now), wd = now.getUTCDay();
   if (!force && (wd === 0 || wd === 6 || t < 900 || t > 1335)) return { skipped: true, t };
@@ -134,12 +146,20 @@ export default {
         if (hit) return hit;
         const want = (url.searchParams.get("c") || "").split(",").map((x) => x.trim()).filter((x) => /^[0-9A-Z]{4,6}$/.test(x)).slice(0, 10);
         if (!want.length) return json({ error: "c 參數要放股票代號" }, {});
-        const meta = await getMeta(env).catch(() => ({ codes: [] }));
-        const mk = Object.fromEntries(meta.codes.map((c) => [c[0], c[1]]));
-        // 不知道上市或上櫃時兩邊都問,證交所只會回有的那一邊
-        const ms = await mis(want.flatMap((c) => (mk[c] ? [`${mk[c]}_${c}.tw`] : [`tse_${c}.tw`, `otc_${c}.tw`])));
         const out = {};
-        for (const m of ms) out[m.c] = { p: price(m), y: num(m.y), v: Math.round(parseFloat(m.v) || 0), o: num(m.o), h: num(m.h), l: num(m.l), tv: Math.round(parseFloat(m.tv) || 0), time: m.t || "", d: m.d || "" };
+        // 有富果金鑰就先問富果(每分鐘 60 次的免費額度,快取 5 秒),拿不到的再問證交所
+        if (env.FUGLE_KEY) {
+          const rs = await Promise.allSettled(want.map((c) => fugle(env.FUGLE_KEY, c)));
+          rs.forEach((r, i) => { if (r.status === "fulfilled" && r.value) out[want[i]] = r.value; });
+        }
+        const rest = want.filter((c) => !out[c]);
+        if (rest.length) {
+          const meta = await getMeta(env).catch(() => ({ codes: [] }));
+          const mk = Object.fromEntries(meta.codes.map((c) => [c[0], c[1]]));
+          // 不知道上市或上櫃時兩邊都問,證交所只會回有的那一邊
+          const ms = await mis(rest.flatMap((c) => (mk[c] ? [`${mk[c]}_${c}.tw`] : [`tse_${c}.tw`, `otc_${c}.tw`])));
+          for (const m of ms) out[m.c] = { p: price(m), y: num(m.y), v: Math.round(parseFloat(m.v) || 0), o: num(m.o), h: num(m.h), l: num(m.l), tv: Math.round(parseFloat(m.tv) || 0), time: m.t || "", d: m.d || "", src: "twse" };
+        }
         const res = json({ at: new Date().toISOString(), q: out }, { "cache-control": "public, max-age=5" });
         ctx.waitUntil(cache.put(key, res.clone()));
         return res;
