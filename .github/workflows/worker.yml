@@ -52,7 +52,7 @@ jobs:
           printf '{"url":"%s"}\n' "$URL" > public/live.json
           sleep 5
           echo "--- /quote?c=2330,6488"; curl -s "$URL/quote?c=2330,6488" | head -c 1500; echo
-          echo "--- /run"; curl -s "$URL/run" | head -c 800; echo
+          echo "--- /status"; curl -s "$URL/status"; echo
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add public/live.json

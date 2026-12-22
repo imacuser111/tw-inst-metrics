@@ -55,6 +55,14 @@ async function mis(list, retry = 1) {
 async function snapshot(env, force = false) {
   const now = tpe(), t = hhmm(now), date = ymd(now), wd = now.getUTCDay();
   if (!force && (wd === 0 || wd === 6 || t < 900 || t > 1335)) return { skipped: true, t };
+  // 上一輪還沒跑完就跳過,避免一直疊加請求被證交所擋得更兇
+  const busy = Number(await env.LIVE.get("busy")) || 0;
+  if (!force && Date.now() - busy < 240e3) return { skipped: "busy", t };
+  await env.LIVE.put("busy", String(Date.now()));
+  try { return await snap(env, t, date); } finally { await env.LIVE.delete("busy"); }
+}
+
+async function snap(env, t, date) {
   const meta = await getMeta(env);
   const codes = meta.codes.filter((c) => !(c[4] < MIN_LOTS)); // [代號, tse|otc, 產業, 權重, 平均張數]
   const got = {};
@@ -71,7 +79,6 @@ async function snapshot(env, force = false) {
   }
   const n = Object.keys(got).length;
   if (!n) {
-    await env.LIVE.put("status", JSON.stringify({ at: new Date().toISOString(), date, t, ok: 0, fail, err: lastErr }));
     throw new Error("沒有抓到任何報價 " + lastErr);
   }
   // 產業與大盤:Σ 權重 ×(現價/昨收 − 1)÷ Σ 權重
@@ -98,11 +105,9 @@ async function snapshot(env, force = false) {
     for (const k of Object.keys(series.pct)) while (series.pct[k].length < series.t.length) series.pct[k].push(series.pct[k].at(-1) ?? null);
     for (const k of Object.keys(series.vol)) while (series.vol[k].length < series.t.length) series.vol[k].push(series.vol[k].at(-1) ?? 0);
   }
-  const live = { date, t, at: new Date().toISOString(), s: got, series };
+  const live = { date, t, at: new Date().toISOString(), ok: n, fail, err: lastErr, s: got, series };
   await env.LIVE.put("live", JSON.stringify(live));
-  const st = { at: live.at, date, t, ok: n, fail, err: lastErr };
-  await env.LIVE.put("status", JSON.stringify(st));
-  return st;
+  return { at: live.at, date, t, ok: n, fail, err: lastErr };
 }
 
 export default {
@@ -117,7 +122,10 @@ export default {
         const v = await env.LIVE.get("live");
         return new Response(v || "{}", { headers: { ...HEAD, "cache-control": "public, max-age=20" } });
       }
-      if (url.pathname === "/status") return new Response((await env.LIVE.get("status")) || "{}", { headers: HEAD });
+      if (url.pathname === "/status") {
+        const v = (await env.LIVE.get("live", "json")) || {};
+        return json({ at: v.at, date: v.date, t: v.t, ok: v.ok, fail: v.fail, err: v.err, points: v.series?.t?.length || 0, busy: Number(await env.LIVE.get("busy")) || 0 });
+      }
       if (url.pathname === "/quote") {
         const cache = caches.default, key = new Request(url.toString());
         const hit = await cache.match(key);
