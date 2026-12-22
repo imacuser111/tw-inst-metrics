@@ -263,10 +263,10 @@ const hmStr=t=>`${String(Math.floor(t/100)).padStart(2,'0')}:${String(t%100).pad
 const dayFrac=t=>{const m=Math.floor(t/100)*60+t%100-540;return Math.max(.05,Math.min(1,m/270))};
 // 用盤中報價覆蓋收盤後的日資料;法人數字仍是前一交易日
 function liveStats(s){
- const base=stockStats(s),q=LIVEON&&LIVE.s[s.c];
+ const base=stockStats(s),q=LQ[s.c]||(LIVEON&&LIVE.s[s.c]); // 個股頁拿到的報價比全市場快照新,優先用
  if(!q)return base;
- const[p,y,v,o,h,l]=q,frac=dayFrac(LIVE.t),av5=sum(s.d.slice(-5).map(x=>x.vol))/Math.min(5,s.d.length),b5=s.d.at(-5)||s.d[0];
- const r={...base,t:LIVE.date,close:p,prev:y,chgAbs:p-y,chg:(p/y-1)*100,o,h,l,vol:v,vr:av5?v/frac/av5:NaN,M5:(p/b5.close-1)*100,live:true};
+ const[p,y,v,o,h,l]=q,frac=dayFrac(LIVEON?LIVE.t:tpeHM()),av5=sum(s.d.slice(-5).map(x=>x.vol))/Math.min(5,s.d.length),b5=s.d.at(-5)||s.d[0];
+ const r={...base,t:tpeDate(),close:p,prev:y,chgAbs:p-y,chg:(p/y-1)*100,o,h,l,vol:v,vr:av5?v/frac/av5:NaN,M5:(p/b5.close-1)*100,live:true};
  r.mood=moodC([...s.d.map(x=>x.close),p]);r.lu=p>=limitPx(y,1)-1e-9;r.ld=p<=limitPx(y,-1)+1e-9;return r;
 }
 const MINVOL=200; // 清單只收當天成交 200 張以上的股票,避免冷門股被極端值推上榜
@@ -448,6 +448,7 @@ function openStock(code){curStock=code;if(LIVEURL&&inSession()&&stockTab==='tren
 function findStock(q){q=q.trim();const c=q.split(/\s+/)[0];return DATA.stocks.find(s=>s.c===c)||DATA.stocks.find(s=>s.n===q)||DATA.stocks.find(s=>s.n.includes(q)||s.c.startsWith(q))}
 $('sForm').addEventListener('submit',e=>{e.preventDefault();const s=findStock($('sInput').value);if(s){curStock=s.c;showStock(s.c)}else $('sOut').innerHTML='<p class="note">找不到這檔股票。</p>'});
 async function showStock(code){
+ if(LIVEURL&&inSession()&&code!==qCode){qCode=code;setTimeout(pollQuote,0)}
  const s=BYC[code],raw=BYS(code);if(!s||!raw){$('sOut').innerHTML='<p class="note">找不到這檔股票。</p>';return}
  $('sInput').value=`${raw.c} ${raw.n}`;
  $('sOut').innerHTML=`<div class="sh"><h2>${esc(s.name)}</h2><span class="flat">${esc(s.code)}・${esc(s.mkt)}・<a href="#ind" data-goind="${esc(s.g)}">${esc(s.g)}</a></span></div>
@@ -455,7 +456,7 @@ async function showStock(code){
  <div class="kpis"><div class="kpi"><div>氣氛值</div><b class="gold">${fx(s.mood,1)}</b><small>${moodTag(s.mood)}</small></div>
  <div class="kpi"><div>法人淨買賣比</div><b class="${cls(s.net)}">${sg(s.net)}%</b><small>5日 ${sg(s.F5)}%</small></div>
  <div class="kpi"><div>法人參與率</div><b>${fx(s.part,1)}%</b><small>買賣超 ${sg(s.lots,0)} 張</small></div></div>
- ${s.live?`<p class="note" id="liveNote">盤中即時報價(約 5 秒延遲),法人數字為前一交易日。</p>`:''}
+ ${LIVEURL&&inSession()?`<p class="note" id="liveNote">盤中即時報價(約 5 秒延遲),法人數字為前一交易日。</p>`:''}
  <div class="tabs" id="sTabs">${LIVEURL&&inSession()?'<button data-t="now">即時</button>':''}<button data-t="trend">日K</button><button data-t="inst">法人</button><button data-t="peer">同產業</button></div>
  <div id="sTab"></div>`;
  renderStockTab();
@@ -496,18 +497,22 @@ $('sOut').addEventListener('click',e=>{
  const tr=e.target.closest('tr[data-s]');if(tr)openStock(tr.dataset.s);
 });
 
-const TICKS=new Map();let qTimer=0;
+const TICKS=new Map(),LQ={};let qTimer=0,qCode='';
 let QSRC='';
+let qBusy=false;
 async function pollQuote(){
- clearTimeout(qTimer);const code=curStock;
- if(!LIVEURL||!code||location.hash!=='#stock')return;
+ if(qBusy)return;clearTimeout(qTimer);const code=curStock;
+ if(!LIVEURL||!code||location.hash!=='#stock'){qCode='';return}
+ qBusy=true;
  try{const r=await fetch(`${LIVEURL}/quote?c=${encodeURIComponent(code)}${ACODE?'&k='+encodeURIComponent(ACODE):''}`,{cache:'no-store'});const j=await r.json();const q=j.q?.[code];
   if(q){QSRC=q.src||'';const ln=$('liveNote');if(ln)ln.textContent=QSRC==='fugle'?'盤中即時報價(富果,每 5 秒更新,只有你看得到),法人數字為前一交易日。':'盤中即時報價(證交所),法人數字為前一交易日。'}
+  if(q&&q.p>0&&q.y>0&&q.d===tpeDate().replaceAll('-',''))LQ[code]=[q.p,q.y,q.v,q.o||q.p,q.h||q.p,q.l||q.p];
   if(q&&q.p>0&&code===curStock){const a=TICKS.get(code)||[];if(!a.length||a.at(-1)[0]!==q.time||a.at(-1)[1]!==q.p)a.push([q.time,q.p,q.v]);TICKS.set(code,a.slice(-1500));
    const s=BYC[code];if(s){Object.assign(s,{close:q.p,prev:q.y,chgAbs:q.p-q.y,chg:(q.p/q.y-1)*100,vol:q.v,lu:q.p>=limitPx(q.y,1)-1e-9,ld:q.p<=limitPx(q.y,-1)+1e-9})
     const px=document.querySelector('#sOut .pxl');if(px){px.textContent=pxFmt(q.p);px.className='pxl '+cls(s.chg);px.nextElementSibling.textContent=`${sg(s.chgAbs,q.p>=100?1:2)} (${sg(s.chg)}%)`;px.nextElementSibling.className=cls(s.chg)}}
    if(stockTab==='now')drawNow();}
  }catch(e){const n=$('nNote');if(n)n.textContent='即時報價暫時讀不到,稍後會再試。'}
+ qBusy=false;
  if(inSession())qTimer=setTimeout(pollQuote,QSRC==='fugle'?5000:10000);
 }
 function drawNow(){
@@ -586,9 +591,9 @@ async function pollLive(){
   // 只在盤中資料是「今天」而且比收盤資料新的時候使用
   if(j&&j.s&&j.date===tpeDate()&&j.date>DATA.date){LIVE=j;LIVEON=true;computeAll();renderAll()}
  }catch(e){}
- if(inSession())lTimer=setTimeout(pollLive,60000);
+ if(inSession())lTimer=setTimeout(pollLive,30000);
 }
-addEventListener('hashchange',()=>{if(location.hash==='#stock'&&stockTab==='now')pollQuote()});
+addEventListener('hashchange',()=>{if(location.hash==='#stock'&&inSession())pollQuote()});
 route();hh();boot();
 }
 </script>
