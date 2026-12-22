@@ -17,6 +17,12 @@ jobs:
           TOKEN=$(printf '%s' "$RAW" | tr -d '[:space:]' | sed 's/^Bearer//')
           ACC=$(curl -s -H "Authorization: Bearer $TOKEN" "https://api.cloudflare.com/client/v4/accounts?per_page=5" | jq -r '.result[0].id // empty')
           export CLOUDFLARE_API_TOKEN="$TOKEN" CLOUDFLARE_ACCOUNT_ID="$ACC"
-          timeout 200 npx -y wrangler@4 tail tw-inst-live --format json > tail.log 2>&1 || true
+          echo "--- 定時設定"
+          curl -s -H "Authorization: Bearer $TOKEN" "https://api.cloudflare.com/client/v4/accounts/$ACC/workers/scripts/tw-inst-live/schedules" | jq -c '.result // .errors'
+          echo "--- 最近 1 小時的定時執行"
+          SINCE=$(date -u -d '-90 min' +%Y-%m-%dT%H:%M:%SZ); NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          Q='{"query":"query($a:String!,$s:Time,$e:Time){viewer{accounts(filter:{accountTag:$a}){workersInvocationsScheduled(limit:100,filter:{datetime_geq:$s,datetime_leq:$e,scriptName:\"tw-inst-live\"}){datetime status cron cpuTimeUs}}}}","variables":{"a":"'$ACC'","s":"'$SINCE'","e":"'$NOW'"}}'
+          curl -s -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" https://api.cloudflare.com/client/v4/graphql -d "$Q" | jq -c '.data.viewer.accounts[0].workersInvocationsScheduled // .errors' | head -c 6000; echo
+          timeout 30 npx -y wrangler@4 tail tw-inst-live --format json > tail.log 2>&1 || true
           echo "--- 每次執行的結果"
           grep -E '"outcome"|"cron"|"scheduledTime"|"message"|"eventTimestamp"|"url"|"cpuTime"|"wallTime"' tail.log | grep -v '"user-agent"' | head -200
