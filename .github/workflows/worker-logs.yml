@@ -1,0 +1,22 @@
+name: 看盤中中繼的執行紀錄(除錯用)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  tail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          RAW: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          TOKEN=$(printf '%s' "$RAW" | tr -d '[:space:]' | sed 's/^Bearer//')
+          ACC=$(curl -s -H "Authorization: Bearer $TOKEN" "https://api.cloudflare.com/client/v4/accounts?per_page=5" | jq -r '.result[0].id // empty')
+          export CLOUDFLARE_API_TOKEN="$TOKEN" CLOUDFLARE_ACCOUNT_ID="$ACC"
+          timeout 200 npx -y wrangler@4 tail tw-inst-live --format json > tail.log 2>&1 || true
+          echo "--- 每次執行的結果"
+          jq -c 'select(.outcome!=null)|{outcome,event:(.event.cron // .event.request.url // null),t:.eventTimestamp,logs:[.logs[]?.message],exc:[.exceptions[]?.message]}' tail.log 2>/dev/null || tail -c 3000 tail.log
