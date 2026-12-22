@@ -8,7 +8,11 @@ const PAGES = "https://imacuser111.github.io/tw-inst-metrics/";
 const MIS = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp";
 const HEAD = { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" };
 const UA = { "User-Agent": "Mozilla/5.0 (tw-inst-metrics)", Referer: "https://mis.twse.com.tw/stock/index.jsp", Accept: "application/json" };
-const BATCH = 50;
+const BATCH = 100;
+const GAP = 1500;    // 每次向證交所要資料之間停 1.5 秒,太密會被擋(回傳空白)
+const MIN_LOTS = 100; // 只抓平均每天成交 100 張以上的股票,約 1270 檔
+// ponytail: 冷門股不抓盤中價,清單和產業走勢都以成交量大的為主;要全抓得換付費方案或拉長間隔
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const tpe = () => new Date(Date.now() + 8 * 3600e3);
 const hhmm = (d) => d.getUTCHours() * 100 + d.getUTCMinutes();
@@ -37,33 +41,33 @@ async function getMeta(env) {
   return v;
 }
 
-async function mis(list) {
+async function mis(list, retry = 1) {
   const url = `${MIS}?ex_ch=${list.join("|")}&json=1&delay=0&_=${Date.now()}`;
   const r = await fetch(url, { headers: UA });
-  if (!r.ok) throw new Error("MIS HTTP " + r.status);
-  const j = await r.json();
-  return (j.msgArray || []).filter((m) => m && m.c);
+  const txt = r.ok ? await r.text() : "";
+  if (!txt.trim().startsWith("{")) {
+    if (retry > 0) { await sleep(3000); return mis(list, retry - 1); }
+    throw new Error(r.ok ? "證交所回傳空白" : "MIS HTTP " + r.status);
+  }
+  return (JSON.parse(txt).msgArray || []).filter((m) => m && m.c);
 }
 
 async function snapshot(env, force = false) {
   const now = tpe(), t = hhmm(now), date = ymd(now), wd = now.getUTCDay();
   if (!force && (wd === 0 || wd === 6 || t < 900 || t > 1335)) return { skipped: true, t };
   const meta = await getMeta(env);
-  const codes = meta.codes; // [代號, tse|otc, 產業, 權重, 平均張數]
-  const batches = [];
-  for (let i = 0; i < codes.length; i += BATCH) batches.push(codes.slice(i, i + BATCH).map((c) => `${c[1]}_${c[0]}.tw`));
+  const codes = meta.codes.filter((c) => !(c[4] < MIN_LOTS)); // [代號, tse|otc, 產業, 權重, 平均張數]
   const got = {};
   let fail = 0, lastErr = "";
-  for (let i = 0; i < batches.length; i += 6) {
-    const res = await Promise.allSettled(batches.slice(i, i + 6).map(mis));
-    for (const x of res) {
-      if (x.status === "rejected") { fail++; lastErr = String(x.reason?.message || x.reason); continue; }
-      for (const m of x.value) {
+  for (let i = 0; i < codes.length; i += BATCH) {
+    if (i) await sleep(GAP);
+    try {
+      for (const m of await mis(codes.slice(i, i + BATCH).map((c) => `${c[1]}_${c[0]}.tw`))) {
         const p = price(m), y = num(m.y);
         if (!p || !y) continue;
         got[m.c] = [r2(p), y, Math.round(parseFloat(m.v) || 0), num(m.o) || p, num(m.h) || p, num(m.l) || p];
       }
-    }
+    } catch (e) { fail++; lastErr = String(e.message || e); }
   }
   const n = Object.keys(got).length;
   if (!n) {
